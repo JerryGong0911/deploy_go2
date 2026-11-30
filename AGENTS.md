@@ -1,18 +1,19 @@
 # Repository Guidelines
 
 ## Project Structure & Module Organization
-This repository deploys RL locomotion policies for Unitree Go2 with a C++ implementation (the Python implementation lives on the `python` branch).
+This repository deploys RL locomotion policies for Unitree Go2. This is the ROS 2 branch: the repository root is the ament_cmake package `go2_deploy_ros2` built on `unitree_ros2` (the SDK2 C++ version lives on `cpp`, Python on `python`).
 
-- `src/`, `inc/`, `CMakeLists.txt`: C++ runtime producing `go2_deploy_cpp`.
+- `src/`, `inc/`, `CMakeLists.txt`, `package.xml`: ROS 2 node producing `go2_deploy_ros2`.
+- `launch/go2_deploy.launch.py`: selects real robot / sim from the config (ROS_DOMAIN_ID, CYCLONEDDS_URI).
 - `config/go2.yaml`: shared runtime configuration (model paths, gains, scaling, topics).
-- `model/`: ONNX models used at runtime (`policy_1.onnx`, `encoder_1.onnx`), exported from the TorchScript `.pt` files.
+- `model/`: ONNX models used at runtime (`policy.onnx`, `encoder.onnx`).
 - `CLAUDE.md`: architecture and quick build/run notes for contributors.
 
-When control logic changes here, consider whether the `python` branch needs the same change.
+When control logic changes here, consider whether the `cpp` and `python` branches need the same change.
 
 ## Build, Test, and Development Commands
-- `mkdir -p build && cd build && cmake .. && make -j$(nproc)`: configure and build C++ binary.
-- `cd build && ./go2_deploy_cpp`: run the C++ deployment executable.
+- In a colcon workspace with this repo under `src/` and `unitree_ros2/cyclonedds_ws` sourced: `colcon build --packages-select go2_deploy_ros2`.
+- `ros2 launch go2_deploy_ros2 go2_deploy.launch.py [config:=/path/go2.yaml]`: run the controller.
 
 When changing configuration-sensitive logic, validate with `config/go2.yaml` values used in your run.
 
@@ -24,8 +25,8 @@ When changing configuration-sensitive logic, validate with `config/go2.yaml` val
 ## Testing Guidelines
 There is no automated test suite configured yet (`ctest` not present). Use targeted smoke tests:
 
-1. Build C++ cleanly in `build/`.
-2. Run `go2_deploy_cpp` and verify model load + DDS initialization.
+1. Build cleanly with colcon.
+2. Launch against unitree_mujoco (`real_robot: false`) and verify model load + LowState reception.
 3. Verify control-loop safety paths (stop/default posture) before motion commands.
 
 For logic-heavy changes, add small deterministic checks where possible and document manual validation steps in your PR.

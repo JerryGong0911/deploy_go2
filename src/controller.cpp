@@ -1,22 +1,60 @@
 #include "controller.hpp"
 #include <yaml-cpp/yaml.h>
-#include <unistd.h>
 #include <algorithm>
+#include <ament_index_cpp/get_package_share_directory.hpp>
+#include <chrono>
 #include <cmath>
-#include <iostream>
+#include <cstdlib>
+#include <filesystem>
+#include <nlohmann/json.hpp>
+#include <random>
 #include <string>
+#include <thread>
 #include "unlities.hpp"
 
-#define TOPIC_LOWCMD "rt/lowcmd"
-#define TOPIC_LOWSTATE "rt/lowstate"
-#define TOPIC_JOYSTICK "rt/wirelesscontroller"
+using namespace std::chrono_literals;
 
-Controller::Controller(const std::string& config_path) {
+namespace {
+
+// Relative model paths in the config are resolved against the config file's
+// directory, so "../model/x.onnx" works both in the source tree and in the
+// installed share/ directory.
+std::string ResolvePath(const std::filesystem::path& config_dir,
+                        const std::string& path) {
+  std::filesystem::path p(path);
+  if (p.is_relative())
+    p = config_dir / p;
+  return p.lexically_normal().string();
+}
+
+}  // namespace
+
+Controller::Controller() : rclcpp::Node("go2_deploy") {
+  const std::string default_config =
+      ament_index_cpp::get_package_share_directory("go2_deploy_ros2") +
+      "/config/go2.yaml";
+  const std::string config_path =
+      declare_parameter<std::string>("config_path", default_config);
+  const auto config_dir = std::filesystem::absolute(config_path).parent_path();
+  RCLCPP_INFO(get_logger(), "Config: %s", config_path.c_str());
+
   YAML::Node yaml_node = YAML::LoadFile(config_path);
 
   real_robot_ = yaml_node["real_robot"].as<bool>();
-  policy_path_ = yaml_node["policy_path"].as<std::string>();
-  encoder_path_ = yaml_node["encoder_path"].as<std::string>();
+  dryrun_ = yaml_node["dryrun"].as<bool>();
+  policy_path_ =
+      ResolvePath(config_dir, yaml_node["policy_path"].as<std::string>());
+  encoder_path_ =
+      ResolvePath(config_dir, yaml_node["encoder_path"].as<std::string>());
+  lowcmd_topic_ = yaml_node["lowcmd_topic"].as<std::string>();
+  if (dryrun_) {
+    // Unique topic nobody listens to (as in instinct_onboard): the whole
+    // pipeline runs, but no command reaches the motors.
+    lowcmd_topic_ +=
+        "_dryrun_" + std::to_string(std::random_device{}() % 65536);
+  }
+  lowstate_topic_ = yaml_node["lowstate_topic"].as<std::string>();
+  joystick_topic_ = yaml_node["joystick_topic"].as<std::string>();
 
   motor_idx_ = yaml_node["leg_joint2motor_idx"].as<std::vector<int>>();
   kps_ = yaml_node["kps"].as<std::vector<float>>();
@@ -43,111 +81,161 @@ Controller::Controller(const std::string& config_path) {
   obs_.actions.assign(num_actions_, 0.0f);
   interp_start_.assign(motor_idx_.size(), 0.0f);
 
+  // The DDS domain / interface come from the environment (ROS_DOMAIN_ID,
+  // CYCLONEDDS_URI), normally set by launch/go2_deploy.launch.py.
+  const char* domain = std::getenv("ROS_DOMAIN_ID");
+  RCLCPP_INFO(get_logger(), "Mode: %s (ROS_DOMAIN_ID=%s)",
+              real_robot_ ? "REAL ROBOT" : "SIMULATION",
+              domain ? domain : "unset (0)");
+
   InitLowCmd();
   obs_history_buf_.Init(5, num_obs_);
+  RCLCPP_INFO(get_logger(), "Policy: %s", policy_path_.c_str());
   policy_.Init(policy_path_);
+  RCLCPP_INFO(get_logger(), "Encoder: %s", encoder_path_.c_str());
   encoder_.Init(encoder_path_);
 
-  lowcmd_publisher_.reset(
-      new unitree::robot::ChannelPublisher<unitree_go::msg::dds_::LowCmd_>(
-          TOPIC_LOWCMD));
-  lowstate_subscriber_.reset(
-      new unitree::robot::ChannelSubscriber<unitree_go::msg::dds_::LowState_>(
-          TOPIC_LOWSTATE));
-  joystick_subscriber_.reset(
-      new unitree::robot::ChannelSubscriber<
-          unitree_go::msg::dds_::WirelessController_>(TOPIC_JOYSTICK));
-  lowcmd_publisher_->InitChannel();
-  lowstate_subscriber_->InitChannel(
-      std::bind(&Controller::LowStateMsgHandler, this, std::placeholders::_1),
-      1);
-  joystick_subscriber_->InitChannel(
-      std::bind(&Controller::JoystickMsgHandler, this, std::placeholders::_1),
-      1);
+  cmd_group_ =
+      create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  ctrl_group_ =
+      create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+  sub_group_ =
+      create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
 
-  // The sport / motion-switcher services only exist on the real robot.
-  if (real_robot_) {
-    this->sc_.SetTimeout(10.0f);
-    this->sc_.Init();
-    this->msc_.SetTimeout(10.0f);
-    this->msc_.Init();
+  lowcmd_publisher_ =
+      create_publisher<unitree_go::msg::LowCmd>(lowcmd_topic_, 10);
+
+  rclcpp::SubscriptionOptions sub_options;
+  sub_options.callback_group = sub_group_;
+  lowstate_subscriber_ = create_subscription<unitree_go::msg::LowState>(
+      lowstate_topic_, 10,
+      [this](unitree_go::msg::LowState::SharedPtr msg) {
+        LowStateMsgHandler(msg);
+      },
+      sub_options);
+  joystick_subscriber_ =
+      create_subscription<unitree_go::msg::WirelessController>(
+          joystick_topic_, 10,
+          [this](unitree_go::msg::WirelessController::SharedPtr msg) {
+            JoystickMsgHandler(msg);
+          },
+          sub_options);
+
+  if (dryrun_)
+    RCLCPP_WARN(get_logger(),
+                "DRYRUN: publishing lowcmd to '%s', the motors "
+                "receive nothing and sport mode is left running.",
+                lowcmd_topic_.c_str());
+  else
+    RCLCPP_WARN(get_logger(), "Publishing lowcmd to '%s', please keep safe.",
+                lowcmd_topic_.c_str());
+
+  // The sport / motion-switcher services only exist on the real robot. In
+  // dryrun they are left alone (StandDown would lie the robot down).
+  if (real_robot_ && !dryrun_) {
+    sc_ = std::make_unique<ApiClient>(this, "sport");
+    msc_ = std::make_unique<ApiClient>(this, "motion_switcher");
   }
-
-  // Wait for LowState only; the joystick is optional (e.g. sim without pad).
-  std::cout << "Waiting for LowState..." << std::endl;
-  while (!low_state_.GetDataPtr()) {
-    usleep(100000);
-  }
-  std::cout << "Get LowState Succeeded." << std::endl;
-
-  // Release the built-in locomotion controller so it does not fight lowcmd.
-  while (real_robot_ && this->QueryMotionStatus() == 1) {
-    std::cout << "Try to deactivate the motion control-related service."
-              << std::endl;
-    this->sc_.StandDown();
-    int32_t ret = this->msc_.ReleaseMode();
-    if (ret == 0) {
-      std::cout << "ReleaseMode succeeded." << std::endl;
-    } else {
-      std::cout << "ReleaseMode failed. Error code: " << ret << std::endl;
-    }
-    sleep(1);
-  }
-
-  low_cmd_write_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
-      "low_cmd_write", UT_CPU_ID_NONE, 2000, &Controller::LowCmdWriteHandler,
-      this);
-  fsm_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
-      "fsm_handler", UT_CPU_ID_NONE, 10000, &Controller::FSMHandler, this);
-  low_ctrl_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
-      "low_ctrl", UT_CPU_ID_NONE, 20000, &Controller::LowCtrlHandler, this);
-
-  std::cout << "Controller initialized." << std::endl;
 }
 
-// Safe shutdown: stop the control threads, keep publishing a damping command
-// for kShutdownDampSec so the robot settles to the ground, then stop
-// publishing. The threads are stopped explicitly (control first, writer last)
-// because member destruction would otherwise free state they still use.
 Controller::~Controller() {
-  constexpr int kShutdownDampSec = 3;
+  // Normally Stop() has already run; make sure no timer outlives the members
+  // its callback uses.
+  for (auto* timer : {&low_ctrl_timer_, &fsm_timer_, &low_cmd_write_timer_})
+    if (*timer)
+      (*timer)->cancel();
+}
 
-  low_ctrl_thread_ptr_.reset();  // no more policy / FSM output
-  fsm_thread_ptr_.reset();
-
-  if (low_cmd_write_thread_ptr_) {
-    std::cout << "Damping for " << kShutdownDampSec << " s..." << std::endl;
-    low_cmd_.SetDataPtr(Damp());
-    sleep(kShutdownDampSec);
-    low_cmd_write_thread_ptr_.reset();
+bool Controller::Start(const std::function<bool()>& stop_requested) {
+  // Wait for LowState only; the joystick is optional (e.g. sim without pad).
+  RCLCPP_INFO(get_logger(), "Waiting for LowState on %s ...",
+              lowstate_topic_.c_str());
+  while (!low_state_.GetDataPtr()) {
+    if (stop_requested() || !rclcpp::ok())
+      return false;
+    std::this_thread::sleep_for(100ms);
   }
-  std::cout << "Controller Done" << std::endl;
+  RCLCPP_INFO(get_logger(), "Get LowState Succeeded.");
+
+  // Release the built-in locomotion controller so it does not fight lowcmd.
+  // A failed query is retried: it must not be mistaken for "released".
+  int status;
+  while (real_robot_ && !dryrun_ && (status = QueryMotionStatus()) != 0) {
+    if (stop_requested() || !rclcpp::ok())
+      return false;
+    if (status == 1) {
+      RCLCPP_INFO(get_logger(),
+                  "Try to deactivate the motion control-related service.");
+      sc_->Call(kSportApiStandDown);
+      int32_t ret = msc_->Call(kMotionSwitcherApiReleaseMode);
+      if (ret == 0)
+        RCLCPP_INFO(get_logger(), "ReleaseMode succeeded.");
+      else
+        RCLCPP_WARN(get_logger(), "ReleaseMode failed. Error code: %d", ret);
+    }
+    std::this_thread::sleep_for(1s);
+  }
+  if (stop_requested())
+    return false;
+
+  low_cmd_write_timer_ = create_wall_timer(
+      2ms, [this] { LowCmdWriteHandler(); }, cmd_group_);
+  fsm_timer_ = create_wall_timer(
+      10ms, [this] { FSMHandler(); }, ctrl_group_);
+  low_ctrl_timer_ = create_wall_timer(
+      20ms, [this] { LowCtrlHandler(); }, ctrl_group_);
+  started_ = true;
+
+  RCLCPP_INFO(get_logger(), "Controller initialized.");
+  return true;
+}
+
+// Safe shutdown: stop the control timers, keep publishing a damping command
+// for kShutdownDampSec so the robot settles to the ground, then stop
+// publishing.
+void Controller::Stop() {
+  constexpr int kShutdownDampSec = 3;
+  if (!started_)
+    return;
+
+  {
+    std::lock_guard<std::mutex> lock(ctrl_mutex_);  // wait for a running step
+    stopping_ = true;
+    low_ctrl_timer_->cancel();  // no more policy / FSM output
+    fsm_timer_->cancel();
+    low_cmd_.SetDataPtr(Damp());
+  }
+
+  RCLCPP_INFO(get_logger(), "Damping for %d s...", kShutdownDampSec);
+  std::this_thread::sleep_for(std::chrono::seconds(kShutdownDampSec));
+  low_cmd_write_timer_->cancel();
+  started_ = false;
+  RCLCPP_INFO(get_logger(), "Controller Done");
 }
 
 void Controller::InitLowCmd() {
-  // Implementation of low command initialization
-  auto low_cmd = std::make_shared<unitree_go::msg::dds_::LowCmd_>();
+  auto low_cmd = std::make_shared<unitree_go::msg::LowCmd>();
 
   for (int i = 0; i < 20; ++i) {
-    low_cmd->motor_cmd()[i].mode() = (0x01);
-    low_cmd->motor_cmd()[i].q() = (PosStopF);
-    low_cmd->motor_cmd()[i].kp() = 0.0f;
-    low_cmd->motor_cmd()[i].dq() = (VelStopF);
-    low_cmd->motor_cmd()[i].kd() = 0.0f;
-    low_cmd->motor_cmd()[i].tau() = 0.0f;
+    low_cmd->motor_cmd[i].mode = (0x01);
+    low_cmd->motor_cmd[i].q = (PosStopF);
+    low_cmd->motor_cmd[i].kp = 0.0f;
+    low_cmd->motor_cmd[i].dq = (VelStopF);
+    low_cmd->motor_cmd[i].kd = 0.0f;
+    low_cmd->motor_cmd[i].tau = 0.0f;
   }
   low_cmd_.SetDataPtr(low_cmd);
 }
 
 LowCmdPtr Controller::Damp() {
-  auto low_cmd = std::make_shared<unitree_go::msg::dds_::LowCmd_>();
+  auto low_cmd = std::make_shared<unitree_go::msg::LowCmd>();
 
   for (int i = 0; i < 20; ++i) {
-    low_cmd->motor_cmd()[i].q() = 0.0f;
-    low_cmd->motor_cmd()[i].kp() = 0.0f;
-    low_cmd->motor_cmd()[i].dq() = 0.0f;
-    low_cmd->motor_cmd()[i].kd() = 3.0f;
-    low_cmd->motor_cmd()[i].tau() = 0.0f;
+    low_cmd->motor_cmd[i].q = 0.0f;
+    low_cmd->motor_cmd[i].kp = 0.0f;
+    low_cmd->motor_cmd[i].dq = 0.0f;
+    low_cmd->motor_cmd[i].kd = 3.0f;
+    low_cmd->motor_cmd[i].tau = 0.0f;
   }
   return low_cmd;
 }
@@ -159,9 +247,8 @@ LowCmdPtr Controller::Damp() {
 // Joints without a position target (kp == 0, e.g. damping) map to 0.
 void Controller::SetExecutedActions(const LowCmdPtr& cmd) {
   for (size_t i = 0; i < motor_idx_.size(); ++i) {
-    const auto& m = cmd->motor_cmd()[motor_idx_[i]];
-    obs_.actions[i] =
-        m.kp() > 0.0f ? (m.q() - init_pos_[i]) / action_scale_ : 0.0f;
+    const auto& m = cmd->motor_cmd[motor_idx_[i]];
+    obs_.actions[i] = m.kp > 0.0f ? (m.q - init_pos_[i]) / action_scale_ : 0.0f;
   }
 }
 
@@ -195,23 +282,23 @@ float Controller::HeadingCommand(float yaw_rate_setpoint, float yaw,
     heading_locked_ = true;
   }
 
-  return std::clamp(yaw_track_gain_ * Wrap2Pi(ref_yaw_ - yaw),
-                    -max_rate, max_rate);
+  return std::clamp(yaw_track_gain_ * Wrap2Pi(ref_yaw_ - yaw), -max_rate,
+                    max_rate);
 }
 
 LowCmdPtr Controller::Forward() {
-  auto low_cmd = std::make_shared<unitree_go::msg::dds_::LowCmd_>();
+  auto low_cmd = std::make_shared<unitree_go::msg::LowCmd>();
   auto low_state = low_state_.GetDataPtr();
 
-  for (int i = 0; i < motor_idx_.size(); ++i) {
-    obs_.q[i] = low_state->motor_state()[motor_idx_[i]].q();
-    obs_.dq[i] = low_state->motor_state()[motor_idx_[i]].dq();
+  for (size_t i = 0; i < motor_idx_.size(); ++i) {
+    obs_.q[i] = low_state->motor_state[motor_idx_[i]].q;
+    obs_.dq[i] = low_state->motor_state[motor_idx_[i]].dq;
   }
   for (int i = 0; i < 3; ++i)
-    obs_.gyro[i] = low_state->imu_state().gyroscope()[i];
+    obs_.gyro[i] = low_state->imu_state.gyroscope[i];
 
-  obs_.quat.assign(low_state->imu_state().quaternion().begin(),
-                   low_state->imu_state().quaternion().end());
+  obs_.quat.assign(low_state->imu_state.quaternion.begin(),
+                   low_state->imu_state.quaternion.end());
 
   std::vector<float> obs_vector = ComputeObs();
   obs_history_buf_.Insert(obs_vector);
@@ -220,20 +307,20 @@ LowCmdPtr Controller::Forward() {
   cmd_[0] = gamepad_.ly * max_cmd_[0] * cmd_scale_[0];
   cmd_[1] = -gamepad_.lx * max_cmd_[1] * cmd_scale_[1];
   cmd_[2] = HeadingCommand(-gamepad_.rx * max_cmd_[2], GetYaw(obs_.quat),
-                           low_state->imu_state().gyroscope()[2]) *
+                           low_state->imu_state.gyroscope[2]) *
             cmd_scale_[2];
   auto latent = encoder_.Forward(obs_history_);
   obs_vector.insert(obs_vector.end(), cmd_.begin(), cmd_.end());
   obs_vector.insert(obs_vector.end(), latent.begin(), latent.end());
   obs_.actions = policy_.Forward(obs_vector);
 
-  for (int i = 0; i < motor_idx_.size(); ++i) {
-    low_cmd->motor_cmd()[motor_idx_[i]].q() =
+  for (size_t i = 0; i < motor_idx_.size(); ++i) {
+    low_cmd->motor_cmd[motor_idx_[i]].q =
         obs_.actions[i] * action_scale_ + init_pos_[i];
-    low_cmd->motor_cmd()[motor_idx_[i]].kp() = kps_[i];
-    low_cmd->motor_cmd()[motor_idx_[i]].dq() = 0.0f;
-    low_cmd->motor_cmd()[motor_idx_[i]].kd() = kds_[i];
-    low_cmd->motor_cmd()[motor_idx_[i]].tau() = 0.0f;
+    low_cmd->motor_cmd[motor_idx_[i]].kp = kps_[i];
+    low_cmd->motor_cmd[motor_idx_[i]].dq = 0.0f;
+    low_cmd->motor_cmd[motor_idx_[i]].kd = kds_[i];
+    low_cmd->motor_cmd[motor_idx_[i]].tau = 0.0f;
   }
   return low_cmd;
 }
@@ -253,32 +340,32 @@ LowCmdPtr Controller::MoveToDefault() {
   if (interp_step_ == 0) {
     auto low_state = low_state_.GetDataPtr();
     for (size_t i = 0; i < motor_idx_.size(); ++i)
-      interp_start_[i] = low_state->motor_state()[motor_idx_[i]].q();
+      interp_start_[i] = low_state->motor_state[motor_idx_[i]].q;
   }
 
   ++interp_step_;
   float alpha = (float)interp_step_ / (float)kInterpSteps;  // (0, 1]
 
-  auto low_cmd = std::make_shared<unitree_go::msg::dds_::LowCmd_>();
+  auto low_cmd = std::make_shared<unitree_go::msg::LowCmd>();
   for (size_t i = 0; i < motor_idx_.size(); ++i) {
-    low_cmd->motor_cmd()[motor_idx_[i]].q() =
+    low_cmd->motor_cmd[motor_idx_[i]].q =
         (1 - alpha) * interp_start_[i] + alpha * init_pos_[i];
-    low_cmd->motor_cmd()[motor_idx_[i]].kp() = 40.f;
-    low_cmd->motor_cmd()[motor_idx_[i]].dq() = 0.0f;
-    low_cmd->motor_cmd()[motor_idx_[i]].kd() = 1.f;
-    low_cmd->motor_cmd()[motor_idx_[i]].tau() = 0.0f;
+    low_cmd->motor_cmd[motor_idx_[i]].kp = 40.f;
+    low_cmd->motor_cmd[motor_idx_[i]].dq = 0.0f;
+    low_cmd->motor_cmd[motor_idx_[i]].kd = 1.f;
+    low_cmd->motor_cmd[motor_idx_[i]].tau = 0.0f;
   }
   return low_cmd;
 }
 
 LowCmdPtr Controller::DefaultStand() {
-  auto low_cmd = std::make_shared<unitree_go::msg::dds_::LowCmd_>();
-  for (int i = 0; i < motor_idx_.size(); ++i) {
-    low_cmd->motor_cmd()[motor_idx_[i]].q() = init_pos_[i];
-    low_cmd->motor_cmd()[motor_idx_[i]].kp() = 40.0f;
-    low_cmd->motor_cmd()[motor_idx_[i]].dq() = 0.0f;
-    low_cmd->motor_cmd()[motor_idx_[i]].kd() = 0.6f;
-    low_cmd->motor_cmd()[motor_idx_[i]].tau() = 0.0f;
+  auto low_cmd = std::make_shared<unitree_go::msg::LowCmd>();
+  for (size_t i = 0; i < motor_idx_.size(); ++i) {
+    low_cmd->motor_cmd[motor_idx_[i]].q = init_pos_[i];
+    low_cmd->motor_cmd[motor_idx_[i]].kp = 40.0f;
+    low_cmd->motor_cmd[motor_idx_[i]].dq = 0.0f;
+    low_cmd->motor_cmd[motor_idx_[i]].kd = 0.6f;
+    low_cmd->motor_cmd[motor_idx_[i]].tau = 0.0f;
   }
   return low_cmd;
 }
@@ -300,6 +387,10 @@ void Controller::FSMHandler() {
 }
 
 void Controller::LowCtrlHandler() {
+  std::lock_guard<std::mutex> lock(ctrl_mutex_);
+  if (stopping_)
+    return;
+
   // No state yet: keep publishing the current (initial) command.
   if (!low_state_.GetDataPtr())
     return;
@@ -308,7 +399,17 @@ void Controller::LowCtrlHandler() {
   const bool is_default = default_, is_move = move_, is_ready = ready_;
 
   // Run the policy every step so history/latent are current at hand-over.
-  LowCmdPtr policy_cmd = Forward();
+  // An inference failure would otherwise escape from the executor thread and
+  // kill the process; damp and stop the controller instead.
+  LowCmdPtr policy_cmd;
+  try {
+    policy_cmd = Forward();
+  } catch (const std::exception& e) {
+    RCLCPP_ERROR(get_logger(), "Policy step failed, damping: %s", e.what());
+    stopping_ = true;
+    low_cmd_.SetDataPtr(Damp());
+    return;
+  }
 
   LowCmdPtr target_cmd;
   bool interpolating = false;
@@ -325,6 +426,17 @@ void Controller::LowCtrlHandler() {
     target_cmd = Damp();
   }
 
+  // Never execute a non-finite policy output. In shadow mode it is harmless:
+  // SetExecutedActions below overwrites the actions fed back into the obs.
+  if (target_cmd == policy_cmd &&
+      !std::all_of(obs_.actions.begin(), obs_.actions.end(),
+                   [](float a) { return std::isfinite(a); })) {
+    RCLCPP_ERROR(get_logger(), "Policy output is not finite, damping.");
+    stopping_ = true;
+    low_cmd_.SetDataPtr(Damp());
+    return;
+  }
+
   if (target_cmd != policy_cmd) {
     SetExecutedActions(target_cmd);  // policy output was not executed
     heading_locked_ = false;         // re-latch the heading on hand-over
@@ -334,16 +446,14 @@ void Controller::LowCtrlHandler() {
   low_cmd_.SetDataPtr(target_cmd);
 }
 
-void Controller::LowStateMsgHandler(const void* message) {
-  unitree_go::msg::dds_::LowState_* ptr =
-      (unitree_go::msg::dds_::LowState_*)message;
-  low_state_.SetData(*ptr);
+// The message is copied: rclcpp does not promise it is not reused.
+void Controller::LowStateMsgHandler(unitree_go::msg::LowState::SharedPtr msg) {
+  low_state_.SetData(*msg);
 }
 
-void Controller::JoystickMsgHandler(const void* message) {
-  unitree_go::msg::dds_::WirelessController_* ptr =
-      (unitree_go::msg::dds_::WirelessController_*)message;
-  joystick_.SetData(*ptr);
+void Controller::JoystickMsgHandler(
+    unitree_go::msg::WirelessController::SharedPtr msg) {
+  joystick_.SetData(*msg);
 }
 
 void Controller::JoystickUpdate() {
@@ -353,56 +463,62 @@ void Controller::JoystickUpdate() {
   if (joystick_ptr == nullptr)
     return;
 
-  key_data.lx = joystick_ptr->lx();
-  key_data.rx = joystick_ptr->rx();
-  key_data.ry = joystick_ptr->ry();
-  key_data.ly = joystick_ptr->ly();
-  key_data.btn.value = joystick_ptr->keys();
+  key_data.lx = joystick_ptr->lx;
+  key_data.rx = joystick_ptr->rx;
+  key_data.ry = joystick_ptr->ry;
+  key_data.ly = joystick_ptr->ly;
+  key_data.btn.value = joystick_ptr->keys;
   gamepad_.update(key_data);
 }
 
 void Controller::LowCmdWriteHandler() {
   if (auto low_cmd_ptr = low_cmd_.GetDataPtr()) {
-    low_cmd_ptr->head()[0] = 0xFE;
-    low_cmd_ptr->head()[1] = 0xEF;
-    low_cmd_ptr->level_flag() = 0xFF;
-    low_cmd_ptr->gpio() = 0;
+    low_cmd_ptr->head[0] = 0xFE;
+    low_cmd_ptr->head[1] = 0xEF;
+    low_cmd_ptr->level_flag = 0xFF;
+    low_cmd_ptr->gpio = 0;
 
-    for (auto& cmd : low_cmd_ptr->motor_cmd()) {
-      cmd.mode() = 0x01;
+    for (auto& cmd : low_cmd_ptr->motor_cmd) {
+      cmd.mode = 0x01;
     }
 
-    low_cmd_ptr->crc() =
-        crc32_core((uint32_t*)(low_cmd_ptr.get()),
-                   (sizeof(unitree_go::msg::dds_::LowCmd_) >> 2) - 1);
-    lowcmd_publisher_->Write(*low_cmd_ptr);
+    GetCrc(*low_cmd_ptr);
+    lowcmd_publisher_->publish(*low_cmd_ptr);
   }
 }
 
+// 1: a locomotion service is active, 0: released, -1: the query failed.
 int Controller::QueryMotionStatus() {
-  std::string robotForm, motionName;
-  int motionStatus;
-  int32_t ret = msc_.CheckMode(robotForm, motionName);
-  if (ret == 0) {
-    std::cout << "CheckMode succeeded." << std::endl;
-  } else {
-    std::cout << "CheckMode failed. Error code: " << ret << std::endl;
+  std::string data;
+  int32_t ret = msc_->Call(kMotionSwitcherApiCheckMode, "", &data);
+  if (ret != 0) {
+    RCLCPP_WARN(get_logger(), "CheckMode failed. Error code: %d", ret);
+    return -1;
   }
-  if (motionName.empty()) {
-    std::cout << "The motion control-related service is deactivated."
-              << std::endl;
-    motionStatus = 0;
-  } else {
-    std::cout << "Service is activate" << std::endl;
-    motionStatus = 1;
+
+  std::string motion_name;
+  try {
+    motion_name = nlohmann::json::parse(data).value("name", "");
+  } catch (const std::exception& e) {
+    RCLCPP_WARN(get_logger(), "CheckMode: bad response '%s': %s", data.c_str(),
+                e.what());
+    return -1;
   }
-  return motionStatus;
+  RCLCPP_INFO(get_logger(), "CheckMode succeeded.");
+
+  if (motion_name.empty()) {
+    RCLCPP_INFO(get_logger(),
+                "The motion control-related service is deactivated.");
+    return 0;
+  }
+  RCLCPP_INFO(get_logger(), "Service is activate: %s", motion_name.c_str());
+  return 1;
 }
 
 std::vector<float> Controller::ComputeObs() {
   std::vector<float> obs(num_obs_);
 
-  for (int i = 0; i < motor_idx_.size(); ++i) {
+  for (size_t i = 0; i < motor_idx_.size(); ++i) {
     obs_.q[i] = dof_pos_scale_ * (obs_.q[i] - init_pos_[i]);
     obs_.dq[i] = dof_vel_scale_ * obs_.dq[i];
   }

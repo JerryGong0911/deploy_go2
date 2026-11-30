@@ -1,15 +1,13 @@
-#include <unistd.h>
-#include <yaml-cpp/yaml.h>
+#include <chrono>
 #include <csignal>
 #include <exception>
 #include <iostream>
-#include <string>
+#include <memory>
+#include <rclcpp/rclcpp.hpp>
+#include <thread>
 #include "controller.hpp"
 
 namespace {
-
-// Relative to build/, where the binary is run from.
-constexpr const char* kConfigPath = "../config/go2.yaml";
 
 volatile sig_atomic_t stop_signal = 0;
 void SignalHandler(int) {
@@ -18,36 +16,48 @@ void SignalHandler(int) {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
+  rclcpp::init(argc, argv);
+  // rclcpp's own handler shuts the context down on Ctrl+C, after which the
+  // shutdown damping command could no longer be published. Handle the signal
+  // here instead and shut rclcpp down only after Controller::Stop().
+  rclcpp::uninstall_signal_handlers();
+  std::signal(SIGINT, SignalHandler);
+  std::signal(SIGTERM, SignalHandler);
+
+  int ret = 0;
   try {
-    YAML::Node config = YAML::LoadFile(kConfigPath);
-    const bool real_robot = config["real_robot"].as<bool>();
+    auto controller = std::make_shared<Controller>();
 
-    if (real_robot) {
-      const auto nic = config["network_interface"].as<std::string>();
-      std::cout << "Mode: REAL ROBOT (DDS domain 0, interface " << nic << ")"
-                << std::endl;
-      unitree::robot::ChannelFactory::Instance()->Init(0, nic);
-    } else {
-      const int domain = config["sim_domain_id"].as<int>();
-      std::cout << "Mode: SIMULATION (DDS domain " << domain
-                << ", interface lo)" << std::endl;
-      unitree::robot::ChannelFactory::Instance()->Init(domain, "lo");
+    // writer timer, control timers and subscriptions run in parallel
+    rclcpp::executors::MultiThreadedExecutor executor(rclcpp::ExecutorOptions(),
+                                                      3);
+    executor.add_node(controller);
+    std::thread spin_thread([&executor] { executor.spin(); });
+
+    try {
+      // Ctrl+C before Start() returns (waiting for LowState / releasing
+      // services) exits right away: no command has been sent yet.
+      if (controller->Start([] { return stop_signal != 0; })) {
+        while (!stop_signal && rclcpp::ok())
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        std::cout << "Shutting down..." << std::endl;
+        controller->Stop();
+      }
+    } catch (const std::exception& e) {
+      std::cerr << "Fatal: " << e.what() << std::endl;
+      ret = 1;
     }
 
-    // Ctrl+C during construction (waiting for LowState / releasing services)
-    // keeps the default action and exits immediately: no command is sent yet.
-    Controller controller(kConfigPath);
-    signal(SIGINT, SignalHandler);
-    while (!stop_signal) {
-      sleep(1);
-    }
-    std::cout << "Shutting down..." << std::endl;
+    executor.cancel();
+    spin_thread.join();
   } catch (const std::exception& e) {
     std::cerr << "Fatal: " << e.what() << std::endl;
-    return 1;
+    ret = 1;
   }
 
-  std::cout << "Done" << std::endl;
-  return 0;
+  rclcpp::shutdown();
+  if (ret == 0)
+    std::cout << "Done" << std::endl;
+  return ret;
 }

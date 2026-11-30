@@ -1,17 +1,25 @@
 #
-# Deployment target
+# Deployment target (applied by launch/go2_deploy.launch.py through
+# ROS_DOMAIN_ID / CYCLONEDDS_URI)
 #   real_robot: true  -> real Go2, DDS domain 0 on network_interface,
 #                        sport/motion services are released at startup
 #   real_robot: false -> unitree_mujoco, DDS domain sim_domain_id on "lo"
 real_robot: false
 network_interface: "eth0"   # NIC connected to the robot (real_robot only)
 sim_domain_id: 1            # must match domain_id in unitree_mujoco config
+# dryrun: true -> lowcmd goes to "<lowcmd_topic>_dryrun_<rand>" (motors get
+# nothing) and sport mode is not released; for checking the pipeline on the
+# real robot.
+dryrun: false
 
+# Relative paths are resolved against this file's directory.
 policy_path: "../model/policy.onnx"
 encoder_path: "../model/encoder.onnx"
 
-lowcmd_topic: "rt/lowcmd"
-lowstate_topic: "rt/lowstate"
+# ROS 2 topic names (DDS topics rt/lowcmd, rt/lowstate, rt/wirelesscontroller)
+lowcmd_topic: "/lowcmd"
+lowstate_topic: "/lowstate"
+joystick_topic: "/wirelesscontroller"
 
 leg_joint2motor_idx: [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
 

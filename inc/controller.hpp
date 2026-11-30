@@ -1,16 +1,16 @@
 #ifndef __CONTROLLER_HPP__
 #define __CONTROLLER_HPP__
 
+#include <functional>
 #include <memory>
+#include <mutex>
+#include <rclcpp/rclcpp.hpp>
 #include <string>
-#include <unitree/idl/go2/LowCmd_.hpp>
-#include <unitree/idl/go2/LowState_.hpp>
-#include <unitree/idl/go2/WirelessController_.hpp>
-#include <unitree/robot/b2/motion_switcher/motion_switcher_client.hpp>
-#include <unitree/robot/channel/channel_publisher.hpp>
-#include <unitree/robot/channel/channel_subscriber.hpp>
-#include <unitree/robot/go2/sport/sport_client.hpp>
+#include <unitree_go/msg/low_cmd.hpp>
+#include <unitree_go/msg/low_state.hpp>
+#include <unitree_go/msg/wireless_controller.hpp>
 #include <vector>
+#include "api_client.hpp"
 #include "data_buffer.hpp"
 #include "joystick.hpp"
 #include "model.hpp"
@@ -30,12 +30,29 @@ struct Obs {
   std::vector<T> actions;
 };
 
-using LowCmdPtr = std::shared_ptr<unitree_go::msg::dds_::LowCmd_>;
+using LowCmdPtr = std::shared_ptr<unitree_go::msg::LowCmd>;
 
-class Controller {
+// ROS 2 port of the SDK2 controller. The SDK2 recurrent threads become wall
+// timers on a MultiThreadedExecutor:
+//   cmd_group_  : LowCmd writer (2 ms)
+//   ctrl_group_ : FSM (10 ms) + policy / low-level control (20 ms), mutually
+//                 exclusive so they never run at the same time
+//   sub_group_  : LowState / joystick subscriptions
+class Controller : public rclcpp::Node {
  public:
-  explicit Controller(const std::string& config_path);
-  ~Controller();
+  Controller();
+  ~Controller() override;
+
+  // Waits for LowState, releases the built-in locomotion service (real robot
+  // only) and starts the control timers. The node must already be spinning in
+  // another thread. Returns false if stop_requested() became true first; no
+  // command has been sent in that case.
+  bool Start(const std::function<bool()>& stop_requested);
+
+  // Stops the control timers, publishes a damping command for a few seconds
+  // so the robot settles to the ground, then stops publishing. The node must
+  // still be spinning.
+  void Stop();
 
  private:
   void InitLowCmd();
@@ -46,8 +63,8 @@ class Controller {
   LowCmdPtr DefaultStand();
   void SetExecutedActions(const LowCmdPtr& cmd);
   void JoystickUpdate();
-  void LowStateMsgHandler(const void* message);
-  void JoystickMsgHandler(const void* message);
+  void LowStateMsgHandler(unitree_go::msg::LowState::SharedPtr msg);
+  void JoystickMsgHandler(unitree_go::msg::WirelessController::SharedPtr msg);
   void LowCmdWriteHandler();
   void FSMHandler();
   void LowCtrlHandler();
@@ -56,20 +73,20 @@ class Controller {
 
  private:
   Model policy_, encoder_;
-  DataBuffer<unitree_go::msg::dds_::LowCmd_> low_cmd_;
-  DataBuffer<unitree_go::msg::dds_::LowState_> low_state_;
-  DataBuffer<unitree_go::msg::dds_::WirelessController_> joystick_;
-  unitree::robot::ChannelPublisherPtr<unitree_go::msg::dds_::LowCmd_>
-      lowcmd_publisher_;
-  unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::LowState_>
+  DataBuffer<unitree_go::msg::LowCmd> low_cmd_;
+  DataBuffer<unitree_go::msg::LowState> low_state_;
+  DataBuffer<unitree_go::msg::WirelessController> joystick_;
+
+  rclcpp::CallbackGroup::SharedPtr cmd_group_, ctrl_group_, sub_group_;
+  rclcpp::Publisher<unitree_go::msg::LowCmd>::SharedPtr lowcmd_publisher_;
+  rclcpp::Subscription<unitree_go::msg::LowState>::SharedPtr
       lowstate_subscriber_;
-  unitree::robot::ChannelSubscriberPtr<
-      unitree_go::msg::dds_::WirelessController_>
+  rclcpp::Subscription<unitree_go::msg::WirelessController>::SharedPtr
       joystick_subscriber_;
-  unitree::common::ThreadPtr low_cmd_write_thread_ptr_, fsm_thread_ptr_,
-      low_ctrl_thread_ptr_;
-  unitree::robot::b2::MotionSwitcherClient msc_;
-  unitree::robot::go2::SportClient sc_;
+  rclcpp::TimerBase::SharedPtr low_cmd_write_timer_, fsm_timer_,
+      low_ctrl_timer_;
+  std::unique_ptr<ApiClient> msc_;  // motion switcher, real robot only
+  std::unique_ptr<ApiClient> sc_;   // sport, real robot only
 
   Obs<float> obs_;
   ObsBuf obs_history_buf_;
@@ -78,6 +95,7 @@ class Controller {
   std::vector<float> kps_, kds_, init_pos_;
   std::vector<float> cmd_, obs_history_, max_cmd_, cmd_scale_;
   std::string policy_path_, encoder_path_;
+  std::string lowcmd_topic_, lowstate_topic_, joystick_topic_;
   float ang_vel_scale_, dof_pos_scale_, dof_vel_scale_, action_scale_;
   float yaw_track_gain_;    // heading-hold gain [1/s], see HeadingCommand
   float yaw_cmd_deadband_;  // |w_set| above this [rad/s] = stick turning
@@ -85,13 +103,20 @@ class Controller {
   int num_actions_, num_obs_;
 
   bool real_robot_ = false;
-  bool move_ = false, ready_ = false, default_ = false, stop_ = false;
+  bool dryrun_ = false;  // publish lowcmd to a dummy topic, keep sport mode
+  bool move_ = false, ready_ = false, default_ = false;
 
-  // Owned by the low_ctrl thread only.
-  int interp_step_ = 0;               // MoveToDefault progress, 0 = not started
-  std::vector<float> interp_start_;   // joint positions when interpolation began
-  float ref_yaw_ = 0.0f;              // held heading [rad], [-pi, pi]
-  bool heading_locked_ = false;       // ref_yaw_ latched, heading hold active
+  // Held by LowCtrlHandler; Stop() takes it so no control step can overwrite
+  // the shutdown damping command.
+  std::mutex ctrl_mutex_;
+  bool stopping_ = false;  // guarded by ctrl_mutex_
+  bool started_ = false;
+
+  // Owned by the control callbacks only.
+  int interp_step_ = 0;              // MoveToDefault progress, 0 = not started
+  std::vector<float> interp_start_;  // joint positions when interpolation began
+  float ref_yaw_ = 0.0f;             // held heading [rad], [-pi, pi]
+  bool heading_locked_ = false;      // ref_yaw_ latched, heading hold active
 };
 
 #endif
