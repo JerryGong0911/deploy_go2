@@ -32,6 +32,10 @@ num_obs: 42
 obs_history_len: 5
 
 max_cmd: [2., 1., 3.]
+# Heading closed loop (legged_gym commands.heading_command). Right stick x
+# always commands the yaw rate (up to max_cmd[2]). When true, releasing the
+# stick holds the heading at release: yaw rate = wrap_to_pi(target - yaw).
+heading_command: true
 max_cmd_slope: [1., 1., 3.]
 
 # Depth image input. Keep disabled until a depth-conditioned model is deployed.

@@ -92,6 +92,9 @@ class Controller {
   float ang_vel_scale_, dof_pos_scale_, dof_vel_scale_, action_scale_;
   int num_actions_, num_obs_, obs_history_len_;
 
+  // Heading closed loop (heading_command in go2.yaml).
+  bool heading_mode_ = false;  // true: hold heading when the stick is released
+
   // Depth input (see the "depth" block in go2.yaml).
   bool depth_enable_ = false;
   bool depth_to_encoder_ = false;  // false: depth is the policy's 2nd input
@@ -109,6 +112,8 @@ class Controller {
 
   // Owned by the low_ctrl thread only.
   int interp_step_ = 0;              // MoveToDefault progress, 0 = not started
+  bool policy_active_ = false;       // policy output is sent this step
+  float heading_target_ = 0.0f;      // heading mode: target yaw [rad]
   std::vector<float> interp_start_;  // joint positions when interpolation began
   std::vector<float> depth_input_;   // held between refreshes, zeros until 1st
   int depth_step_ = 0;

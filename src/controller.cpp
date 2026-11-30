@@ -1,6 +1,7 @@
 #include "controller.hpp"
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
+#include <cmath>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -35,6 +36,9 @@ Controller::Controller(const std::string& config_path) {
   max_cmd_ = yaml_node["max_cmd_slope"].as<std::vector<float>>();
 
   cmd_scale_ = yaml_node["cmd_scale"].as<std::vector<float>>();
+  heading_mode_ = yaml_node["heading_command"].as<bool>(false);
+  std::cout << "Heading command: " << (heading_mode_ ? "on" : "off")
+            << std::endl;
   ang_vel_scale_ = yaml_node["ang_vel_scale"].as<float>();
   dof_pos_scale_ = yaml_node["dof_pos_scale"].as<float>();
   dof_vel_scale_ = yaml_node["dof_vel_scale"].as<float>();
@@ -206,7 +210,18 @@ LowCmdPtr Controller::Forward() {
 
   cmd_[0] = gamepad_.ly * max_cmd_[0] * cmd_scale_[0];
   cmd_[1] = -gamepad_.lx * max_cmd_[1] * cmd_scale_[1];
+  // Right stick x commands the yaw rate directly. With heading_command, once
+  // the stick is released the heading at release is held in closed loop
+  // (legged_gym: yaw rate = wrap_to_pi(target - heading)). While the stick is
+  // moved or the policy is not driving, the target follows the current yaw.
   cmd_[2] = -gamepad_.rx * max_cmd_[2] * cmd_scale_[2];
+  if (heading_mode_) {
+    const float yaw = GetYaw(obs_.quat);
+    if (!policy_active_ || std::fabs(gamepad_.rx) > gamepad_.dead_zone)
+      heading_target_ = yaw;
+    else
+      cmd_[2] = WrapToPi(heading_target_ - yaw) * cmd_scale_[2];
+  }
 
   std::vector<std::vector<float>> encoder_in{obs_history_};
   if (depth_enable_) {
@@ -303,6 +318,7 @@ void Controller::LowCtrlHandler() {
   const bool is_default = default_, is_move = move_, is_ready = ready_;
 
   // Run the policy every step so history/latent are current at hand-over.
+  policy_active_ = !is_default && is_move && is_ready;
   LowCmdPtr policy_cmd = Forward();
 
   LowCmdPtr target_cmd;
