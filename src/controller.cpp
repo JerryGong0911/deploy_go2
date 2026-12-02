@@ -81,7 +81,7 @@ Controller::Controller(const std::string& config_path) {
   joystick_subscriber_->InitChannel(
       std::bind(&Controller::JoystickMsgHandler, this, std::placeholders::_1),
       1);
-  if (depth_enable_) {
+  if (depth_enable_ && !depth_zero_) {
     depth_subscriber_.reset(new unitree::robot::ChannelSubscriber<
                             unitree_go::msg::dds_::HeightMap_>(depth_topic_));
     depth_subscriber_->InitChannel(
@@ -106,7 +106,10 @@ Controller::Controller(const std::string& config_path) {
 
   // On the real robot never start without depth. In simulation nothing may
   // publish depth, so the network gets zeros until a frame arrives.
-  if (depth_enable_ && real_robot_) {
+  if (depth_enable_ && depth_zero_) {
+    std::cout << "Depth input: forced to zero (blind test), not subscribing to "
+              << depth_topic_ << std::endl;
+  } else if (depth_enable_ && real_robot_) {
     std::cout << "Waiting for depth image on " << depth_topic_ << "..."
               << std::endl;
     while (!depth_frame_.GetDataPtr()) {
@@ -225,7 +228,7 @@ LowCmdPtr Controller::Forward() {
 
   std::vector<std::vector<float>> encoder_in{obs_history_};
   if (depth_enable_) {
-    UpdateDepthInput();
+    if (!depth_zero_) UpdateDepthInput();  // zero_input: stays all zeros
     if (depth_to_encoder_)
       encoder_in.push_back(depth_input_);
   }
@@ -371,6 +374,7 @@ void Controller::InitDepth(const YAML::Node& node) {
   if (depth_update_interval_ < 1)
     throw std::runtime_error("depth.update_interval must be >= 1");
   depth_timeout_ = node["timeout"].as<float>(0.5f);
+  depth_zero_ = node["zero_input"].as<bool>(false);
   depth_proc_.Init(node);
   depth_input_.assign(depth_proc_.OutputSize(), 0.0f);
 

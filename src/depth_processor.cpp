@@ -29,8 +29,6 @@ void DepthProcessor::Init(const YAML::Node& node) {
   p.far_clip = node["far_clip"].as<float>();
   p.out_width = node["width"].as<int>();
   p.out_height = node["height"].as<int>();
-  p.norm_scale = node["norm_scale"].as<float>(1.0f);
-  p.norm_offset = node["norm_offset"].as<float>(0.0f);
   Init(p);
 }
 
@@ -80,8 +78,7 @@ bool DepthProcessor::Process(const float* data, int width, int height,
       const float* r1 = &clipped[(size_t)y1 * cw];
       float d = (1 - wy) * ((1 - wx) * r0[x0] + wx * r0[x1]) +
                 wy * ((1 - wx) * r1[x0] + wx * r1[x1]);
-      (*out)[(size_t)y * ow + x] =
-          (d - p_.near_clip) * inv_range * p_.norm_scale + p_.norm_offset;
+      (*out)[(size_t)y * ow + x] = (d - p_.near_clip) * inv_range;
     }
   }
   return true;

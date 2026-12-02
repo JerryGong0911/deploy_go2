@@ -18,8 +18,7 @@ class Node;
 //   4. resize:       bilinear to out_height x out_width
 //                    (align_corners = false, no antialias; same as
 //                    torch.nn.functional.interpolate(mode="bilinear"))
-//   5. normalize:    (d - near_clip) / (far_clip - near_clip)
-//                    * norm_scale + norm_offset
+//   5. normalize:    (d - near_clip) / (far_clip - near_clip), in [0, 1]
 // Output is row-major, out_height * out_width floats.
 class DepthProcessor {
  public:
@@ -28,7 +27,6 @@ class DepthProcessor {
     int crop_top = 0, crop_bottom = 0, crop_left = 0, crop_right = 0;
     float near_clip = 0.0f, far_clip = 2.0f;
     int out_width = 0, out_height = 0;
-    float norm_scale = 1.0f, norm_offset = 0.0f;
   };
 
   void Init(const Params& params);

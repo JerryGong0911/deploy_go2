@@ -101,6 +101,7 @@ class Controller {
   std::string depth_topic_;
   int depth_update_interval_ = 1;  // control steps per depth refresh
   float depth_timeout_ = 0.5f;     // s without a new frame before warning
+  bool depth_zero_ = false;  // zero_input: feed all-zero depth (blind test)
   DepthProcessor depth_proc_;
   DataBuffer<DepthFrame> depth_frame_;  // latest frame from the DDS thread
   unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>
