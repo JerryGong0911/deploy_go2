@@ -1,78 +1,116 @@
-#include "controller.hpp"
-#include <yaml-cpp/yaml.h>
+#include "go2_deploy/controller.hpp"
 #include <algorithm>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
-#include <filesystem>
 #include <nlohmann/json.hpp>
 #include <random>
+#include <stdexcept>
 #include <string>
 #include <thread>
-#include "unlities.hpp"
+#include "go2_deploy/unlities.hpp"
 
 using namespace std::chrono_literals;
 
 namespace {
 
-// Relative model paths in the config are resolved against the config file's
-// directory, so "../model/x.onnx" works both in the source tree and in the
-// installed share/ directory.
-std::string ResolvePath(const std::filesystem::path& config_dir,
-                        const std::string& path) {
-  std::filesystem::path p(path);
-  if (p.is_relative())
-    p = config_dir / p;
-  return p.lexically_normal().string();
+// "package://<pkg>/<path>" -> <share dir of <pkg>>/<path>; anything else is
+// used as a filesystem path.
+std::string ResolvePath(const std::string& path) {
+  const std::string prefix = "package://";
+  if (path.rfind(prefix, 0) != 0)
+    return path;
+  const std::string rest = path.substr(prefix.size());
+  const auto slash = rest.find('/');
+  if (slash == std::string::npos || slash == 0)
+    throw std::runtime_error("Bad package URI: " + path);
+  return ament_index_cpp::get_package_share_directory(rest.substr(0, slash)) +
+         rest.substr(slash);
+}
+
+// Declares a parameter that has to be supplied (params file or -p): a robot
+// controller must not silently fall back to built-in gains. The parameter
+// takes the type of the supplied value; a wrong type (e.g. "20" instead of
+// "20.0" for a double) fails here with the parameter name in the message.
+// Works on Foxy and Humble (no declare_parameter<T>(name) without default).
+template <typename T>
+T RequireParam(rclcpp::Node& node, const std::string& name) {
+  const auto& overrides =
+      node.get_node_parameters_interface()->get_parameter_overrides();
+  const auto it = overrides.find(name);
+  if (it == overrides.end())
+    throw std::runtime_error(
+        "Missing parameter '" + name +
+        "' (see go2_deploy_bringup/config/node_params.yaml)");
+  const rclcpp::ParameterValue& value = node.declare_parameter(name, it->second);
+  try {
+    return value.get<T>();
+  } catch (const rclcpp::ParameterTypeException& e) {
+    throw std::runtime_error("Parameter '" + name + "': " + e.what());
+  }
+}
+
+std::vector<float> RequireFloats(rclcpp::Node& node, const std::string& name,
+                                 size_t size) {
+  const auto v = RequireParam<std::vector<double>>(node, name);
+  if (v.size() != size)
+    throw std::runtime_error("Parameter '" + name + "' must have " +
+                             std::to_string(size) + " elements, got " +
+                             std::to_string(v.size()));
+  return {v.begin(), v.end()};
 }
 
 }  // namespace
 
 Controller::Controller() : rclcpp::Node("go2_deploy") {
-  const std::string default_config =
-      ament_index_cpp::get_package_share_directory("go2_deploy_ros2") +
-      "/config/go2.yaml";
-  const std::string config_path =
-      declare_parameter<std::string>("config_path", default_config);
-  const auto config_dir = std::filesystem::absolute(config_path).parent_path();
-  RCLCPP_INFO(get_logger(), "Config: %s", config_path.c_str());
-
-  YAML::Node yaml_node = YAML::LoadFile(config_path);
-
-  real_robot_ = yaml_node["real_robot"].as<bool>();
-  dryrun_ = yaml_node["dryrun"].as<bool>();
-  policy_path_ =
-      ResolvePath(config_dir, yaml_node["policy_path"].as<std::string>());
+  real_robot_ = RequireParam<bool>(*this, "real_robot");
+  dryrun_ = RequireParam<bool>(*this, "dryrun");
+  policy_path_ = ResolvePath(RequireParam<std::string>(*this, "policy_path"));
   encoder_path_ =
-      ResolvePath(config_dir, yaml_node["encoder_path"].as<std::string>());
-  lowcmd_topic_ = yaml_node["lowcmd_topic"].as<std::string>();
+      ResolvePath(RequireParam<std::string>(*this, "encoder_path"));
+  lowcmd_topic_ = RequireParam<std::string>(*this, "lowcmd_topic");
   if (dryrun_) {
     // Unique topic nobody listens to (as in instinct_onboard): the whole
     // pipeline runs, but no command reaches the motors.
     lowcmd_topic_ +=
         "_dryrun_" + std::to_string(std::random_device{}() % 65536);
   }
-  lowstate_topic_ = yaml_node["lowstate_topic"].as<std::string>();
-  joystick_topic_ = yaml_node["joystick_topic"].as<std::string>();
+  lowstate_topic_ = RequireParam<std::string>(*this, "lowstate_topic");
+  joystick_topic_ = RequireParam<std::string>(*this, "joystick_topic");
 
-  motor_idx_ = yaml_node["leg_joint2motor_idx"].as<std::vector<int>>();
-  kps_ = yaml_node["kps"].as<std::vector<float>>();
-  kds_ = yaml_node["kds"].as<std::vector<float>>();
-  init_pos_ = yaml_node["default_angles"].as<std::vector<float>>();
-  max_cmd_ = yaml_node["max_cmd_slope"].as<std::vector<float>>();
+  num_actions_ = static_cast<int>(RequireParam<int64_t>(*this, "num_actions"));
+  num_obs_ = static_cast<int>(RequireParam<int64_t>(*this, "num_obs"));
+  if (num_actions_ <= 0 || num_obs_ <= 0)
+    throw std::runtime_error("num_actions and num_obs must be positive");
+  const size_t n = static_cast<size_t>(num_actions_);
 
-  cmd_scale_ = yaml_node["cmd_scale"].as<std::vector<float>>();
-  ang_vel_scale_ = yaml_node["ang_vel_scale"].as<float>();
-  dof_pos_scale_ = yaml_node["dof_pos_scale"].as<float>();
-  dof_vel_scale_ = yaml_node["dof_vel_scale"].as<float>();
-  action_scale_ = yaml_node["action_scale"].as<float>();
-  yaw_track_gain_ = yaml_node["yaw_track_gain"].as<float>();
-  yaw_cmd_deadband_ = yaml_node["yaw_cmd_deadband"].as<float>();
-  yaw_lock_rate_ = yaml_node["yaw_lock_rate"].as<float>();
+  const auto motor_idx =
+      RequireParam<std::vector<int64_t>>(*this, "leg_joint2motor_idx");
+  if (motor_idx.size() != n)
+    throw std::runtime_error(
+        "Parameter 'leg_joint2motor_idx' must have num_actions elements");
+  motor_idx_.clear();
+  for (int64_t idx : motor_idx) {
+    if (idx < 0 || idx >= 12)  // Go2 leg motors are 0..11
+      throw std::runtime_error("Bad motor index in 'leg_joint2motor_idx': " +
+                               std::to_string(idx));
+    motor_idx_.push_back(static_cast<int>(idx));
+  }
+  kps_ = RequireFloats(*this, "kps", n);
+  kds_ = RequireFloats(*this, "kds", n);
+  init_pos_ = RequireFloats(*this, "default_angles", n);
+  max_cmd_ = RequireFloats(*this, "max_cmd_slope", 3);
+  cmd_scale_ = RequireFloats(*this, "cmd_scale", 3);
 
-  num_actions_ = yaml_node["num_actions"].as<int>();
-  num_obs_ = yaml_node["num_obs"].as<int>();
+  ang_vel_scale_ = RequireParam<double>(*this, "ang_vel_scale");
+  dof_pos_scale_ = RequireParam<double>(*this, "dof_pos_scale");
+  dof_vel_scale_ = RequireParam<double>(*this, "dof_vel_scale");
+  action_scale_ = RequireParam<double>(*this, "action_scale");
+  yaw_track_gain_ = RequireParam<double>(*this, "yaw_track_gain");
+  yaw_cmd_deadband_ = RequireParam<double>(*this, "yaw_cmd_deadband");
+  yaw_lock_rate_ = RequireParam<double>(*this, "yaw_lock_rate");
+
   cmd_.assign(3, 0.0f);
   obs_.gyro.assign(3, 0.0f);
   obs_.accel.assign(3, 0.0f);

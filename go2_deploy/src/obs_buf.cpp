@@ -1,4 +1,4 @@
-#include "obs_buf.hpp"
+#include "go2_deploy/obs_buf.hpp"
 #include <algorithm>
 
 void ObsBuf::Init(int _history_len, int _num_obs) {

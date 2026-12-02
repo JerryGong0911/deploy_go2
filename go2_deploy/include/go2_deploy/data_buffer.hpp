@@ -2,7 +2,7 @@
 #define DATA_BUFFER_HPP__
 
 #include <memory>
-#include "atomic_lock.hpp"
+#include "go2_deploy/atomic_lock.hpp"
 
 template<typename T>
 class DataBuffer

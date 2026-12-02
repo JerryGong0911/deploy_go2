@@ -1,0 +1,67 @@
+# Parameters of the go2_deploy node. All of them are required (the node
+# refuses to start if one is missing). real_robot / dryrun are not set here:
+# the launch file passes them from launch_params.yaml.
+#
+# Floating-point parameters must be written as floats ("20.0", not "20"),
+# otherwise ROS 2 loads them as integers.
+/go2_deploy:
+  ros__parameters:
+    # "package://<pkg>/<path>" is resolved against the package's share
+    # directory; anything else is used as a filesystem path.
+    policy_path: package://go2_deploy/model/policy.onnx
+    encoder_path: package://go2_deploy/model/encoder.onnx
+
+    # ROS 2 topic names (DDS topics rt/lowcmd, rt/lowstate, rt/wirelesscontroller)
+    lowcmd_topic: /lowcmd
+    lowstate_topic: /lowstate
+    joystick_topic: /wirelesscontroller
+
+    leg_joint2motor_idx: [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
+
+    kps: [20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0, 20.0]
+    kds: [0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5, 0.5]
+
+    default_angles: [0.1, 0.8, -1.5, -0.1, 0.8, -1.5, 0.1, 1.0, -1.5, -0.1, 1.0, -1.5]
+
+    ang_vel_scale: 0.25
+    dof_pos_scale: 1.0
+    dof_vel_scale: 0.05
+    action_scale: 0.25
+    cmd_scale: [2.0, 2.0, 0.25]
+    num_actions: 12
+    num_obs: 42
+
+    max_cmd_slope: [1.0, 1.0, 3.0]  # used as the max command; [2] = max yaw rate
+    # Heading hold: stick turning -> pass the yaw rate through; stick released ->
+    # wait until the robot stops turning, latch the heading and hold it.
+    yaw_track_gain: 3.0     # hold: yaw-rate cmd = gain * (ref_yaw - yaw)
+    yaw_cmd_deadband: 0.05  # |stick yaw rate| [rad/s] above this = turning
+    yaw_lock_rate: 0.1      # latch heading once |gyro z| [rad/s] < this
+
+# RealSense depth node (go2_depth_camera, real robot only). The preprocessing
+# block must match what the policy was trained with; the values below are
+# placeholders. Order: crop -> invalid(0)=far -> clip -> resize -> normalize.
+/realsense_depth:
+  ros__parameters:
+    serial_no: ""            # empty = first RealSense found
+    width: 424               # depth stream, must be a mode the camera supports
+    height: 240
+    fps: 30                  # stream rate; publishing is publish_rate
+    spatial_filter: false    # librealsense post-processing, run on every frame
+    temporal_filter: false
+    hole_filling_filter: true
+
+    crop_top: 0              # [px] of the width x height stream
+    crop_bottom: 0
+    crop_left: 0
+    crop_right: 0
+    out_width: 64
+    out_height: 36
+    interpolation: area      # area | nearest (= cv2.INTER_AREA / INTER_NEAREST)
+    near_clip: 0.1           # [m]
+    far_clip: 2.0            # [m]
+    normalize: true          # (d - near) / (far - near) -> [0, 1]
+
+    depth_topic: /camera/depth/processed   # sensor_msgs/Image 32FC1
+    frame_id: camera_depth_optical_frame
+    publish_rate: 10.0       # [Hz]

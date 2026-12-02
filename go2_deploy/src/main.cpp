@@ -5,7 +5,7 @@
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <thread>
-#include "controller.hpp"
+#include "go2_deploy/controller.hpp"
 
 namespace {
 

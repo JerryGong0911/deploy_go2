@@ -1,4 +1,4 @@
-#include "model.hpp"
+#include "go2_deploy/model.hpp"
 #include <algorithm>
 #include <stdexcept>
 

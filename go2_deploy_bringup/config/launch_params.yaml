@@ -1,0 +1,22 @@
+# Deployment target, applied by launch/go2_bringup.launch.py through
+# RMW_IMPLEMENTATION / ROS_DOMAIN_ID / CYCLONEDDS_URI and passed to the node
+# as the real_robot / dryrun parameters.
+#   real_robot: true  -> real Go2, DDS domain 0 on network_interface,
+#                        sport/motion services are released at startup
+#   real_robot: false -> unitree_mujoco, DDS domain sim_domain_id on "lo"
+real_robot: false
+network_interface: eth0  # NIC connected to the robot (real_robot only)
+sim_domain_id: 1         # must match domain_id in unitree_mujoco config
+
+# dryrun: true -> lowcmd goes to "<lowcmd_topic>_dryrun_<rand>" (motors get
+# nothing) and sport mode is not released; for checking the pipeline on the
+# real robot.
+dryrun: false
+
+# Depth camera, 10 Hz preprocessed depth on /camera/depth/processed.
+# Real robot: go2_depth_camera realsense_depth_node. Simulation: not
+# implemented yet (the MuJoCo camera will live in unitree_mujoco), ignored.
+depth_camera: true
+
+deploy_log_level: INFO
+depth_log_level: INFO

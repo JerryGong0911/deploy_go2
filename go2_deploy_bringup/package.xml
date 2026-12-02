@@ -1,24 +1,21 @@
 <?xml version="1.0"?>
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
-  <name>go2_deploy_ros2</name>
+  <name>go2_deploy_bringup</name>
   <version>0.1.0</version>
-  <description>RL policy deployment for Unitree Go2 over ROS 2 (unitree_ros2), ONNX Runtime inference</description>
+  <description>Launch files and parameters for the Go2 RL controller (go2_deploy)</description>
   <maintainer email="maintainer@example.com">wzhbaba</maintainer>
   <license>BSD-3-Clause</license>
 
   <buildtool_depend>ament_cmake</buildtool_depend>
+  <buildtool_depend>ament_cmake_auto</buildtool_depend>
 
-  <depend>rclcpp</depend>
-  <depend>ament_index_cpp</depend>
-  <depend>unitree_go</depend>
-  <depend>unitree_api</depend>
-  <depend>yaml-cpp</depend>
-  <depend>nlohmann-json-dev</depend>
-
+  <exec_depend>go2_deploy</exec_depend>
+  <exec_depend>go2_depth_camera</exec_depend>
   <exec_depend>rmw_cyclonedds_cpp</exec_depend>
   <exec_depend>launch</exec_depend>
   <exec_depend>launch_ros</exec_depend>
+  <exec_depend>ament_index_python</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
 
   <export>

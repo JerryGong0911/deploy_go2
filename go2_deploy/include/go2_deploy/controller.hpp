@@ -10,12 +10,12 @@
 #include <unitree_go/msg/low_state.hpp>
 #include <unitree_go/msg/wireless_controller.hpp>
 #include <vector>
-#include "api_client.hpp"
-#include "data_buffer.hpp"
-#include "joystick.hpp"
-#include "model.hpp"
-#include "obs_buf.hpp"
-#include "unlities.hpp"
+#include "go2_deploy/api_client.hpp"
+#include "go2_deploy/data_buffer.hpp"
+#include "go2_deploy/joystick.hpp"
+#include "go2_deploy/model.hpp"
+#include "go2_deploy/obs_buf.hpp"
+#include "go2_deploy/unlities.hpp"
 
 constexpr double PosStopF = (2.146E+9f);
 constexpr double VelStopF = (16000.0f);
@@ -40,6 +40,9 @@ using LowCmdPtr = std::shared_ptr<unitree_go::msg::LowCmd>;
 //   sub_group_  : LowState / joystick subscriptions
 class Controller : public rclcpp::Node {
  public:
+  // Reads the (required) ROS parameters, see
+  // go2_deploy_bringup/config/node_params.yaml; throws if one is missing or
+  // invalid.
   Controller();
   ~Controller() override;
 
