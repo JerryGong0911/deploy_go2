@@ -54,4 +54,4 @@ Edit `config/go2.yaml` to modify:
 - `config/go2.yaml`: All tunable parameters
 
 ## Dependencies
-- C++: `unitree_sdk2`, ONNX Runtime (prebuilt package in `library/thirdparty/onnxruntime` or `-DORT_DIR=...`; aarch64 build on Jetson), `yaml-cpp`, `iceoryx`, `ddscxx`
+- C++: `unitree_sdk2`, ONNX Runtime 1.22.0 (prebuilt packages in `library/thirdparty/onnxruntime/{x86_64,aarch64}`, chosen by CMake from `CMAKE_SYSTEM_PROCESSOR`; override with `-DORT_DIR=...`), `yaml-cpp`, `iceoryx`, `ddscxx`

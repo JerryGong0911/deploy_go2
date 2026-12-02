@@ -7,9 +7,18 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 # ONNX Runtime (prebuilt package: include/ + lib/libonnxruntime.so).
-# Use the x64 package on PC and the aarch64 package on Jetson; override with
+# The package is picked by target architecture from
+#   library/thirdparty/onnxruntime/{x86_64,aarch64}
+# override with
 #   cmake .. -DORT_DIR=/path/to/onnxruntime
-set(ORT_DIR "${CMAKE_CURRENT_LIST_DIR}/library/thirdparty/onnxruntime"
+if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64)$")
+    set(ORT_ARCH "x86_64")
+elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(aarch64|arm64|ARM64)$")
+    set(ORT_ARCH "aarch64")
+else()
+    message(FATAL_ERROR "Unsupported architecture: ${CMAKE_SYSTEM_PROCESSOR}")
+endif()
+set(ORT_DIR "${CMAKE_CURRENT_LIST_DIR}/library/thirdparty/onnxruntime/${ORT_ARCH}"
     CACHE PATH "ONNX Runtime root directory")
 if(NOT EXISTS "${ORT_DIR}/include/onnxruntime_cxx_api.h")
     message(FATAL_ERROR "ONNX Runtime not found in ORT_DIR=${ORT_DIR}")
