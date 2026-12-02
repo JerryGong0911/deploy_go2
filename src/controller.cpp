@@ -1,7 +1,9 @@
 #include "controller.hpp"
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
+#include <array>
 #include <cmath>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -37,6 +39,7 @@ Controller::Controller(const std::string& config_path) {
 
   cmd_scale_ = yaml_node["cmd_scale"].as<std::vector<float>>();
   heading_mode_ = yaml_node["heading_command"].as<bool>(false);
+  print_cmd_ = yaml_node["print_cmd"].as<bool>(false);
   std::cout << "Heading command: " << (heading_mode_ ? "on" : "off")
             << std::endl;
   ang_vel_scale_ = yaml_node["ang_vel_scale"].as<float>();
@@ -142,6 +145,10 @@ Controller::Controller(const std::string& config_path) {
       "fsm_handler", UT_CPU_ID_NONE, 10000, &Controller::FSMHandler, this);
   low_ctrl_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
       "low_ctrl", UT_CPU_ID_NONE, 20000, &Controller::LowCtrlHandler, this);
+  if (print_cmd_)
+    print_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
+        "print_cmd", UT_CPU_ID_NONE, 200000, &Controller::PrintCmdHandler,
+        this);
 
   std::cout << "Controller initialized." << std::endl;
 }
@@ -211,20 +218,25 @@ LowCmdPtr Controller::Forward() {
   obs_history_buf_.Insert(obs_vector);
   obs_history_ = obs_history_buf_.GetFlattenedData();
 
-  cmd_[0] = gamepad_.ly * max_cmd_[0] * cmd_scale_[0];
-  cmd_[1] = -gamepad_.lx * max_cmd_[1] * cmd_scale_[1];
+  // Velocity command in physical units: vx, vy [m/s], yaw rate [rad/s].
   // Right stick x commands the yaw rate directly. With heading_command, once
   // the stick is released the heading at release is held in closed loop
   // (legged_gym: yaw rate = wrap_to_pi(target - heading)). While the stick is
   // moved or the policy is not driving, the target follows the current yaw.
-  cmd_[2] = -gamepad_.rx * max_cmd_[2] * cmd_scale_[2];
+  std::array<float, 3> vel_cmd{gamepad_.ly * max_cmd_[0],
+                               -gamepad_.lx * max_cmd_[1],
+                               -gamepad_.rx * max_cmd_[2]};
   if (heading_mode_) {
     const float yaw = GetYaw(obs_.quat);
     if (!policy_active_ || std::fabs(gamepad_.rx) > gamepad_.dead_zone)
       heading_target_ = yaw;
     else
-      cmd_[2] = WrapToPi(heading_target_ - yaw) * cmd_scale_[2];
+      vel_cmd[2] = WrapToPi(heading_target_ - yaw);
   }
+  for (int i = 0; i < 3; ++i)
+    cmd_[i] = vel_cmd[i] * cmd_scale_[i];
+  if (print_cmd_)
+    vel_cmd_print_.SetData(vel_cmd);
 
   std::vector<std::vector<float>> encoder_in{obs_history_};
   if (depth_enable_) {
@@ -452,6 +464,17 @@ void Controller::UpdateDepthInput() {
   depth_step_ = (depth_step_ + 1) % depth_update_interval_;
   if (refresh && frame)
     depth_input_ = frame->data;
+}
+
+// print_cmd thread (5 Hz): refresh one terminal line with the velocity
+// command, so console I/O never runs in the control loop.
+void Controller::PrintCmdHandler() {
+  auto v = vel_cmd_print_.GetDataPtr();
+  if (!v)
+    return;
+  std::printf("\rcmd  vx %+5.2f m/s  vy %+5.2f m/s  wz %+5.2f rad/s\33[K",
+              (*v)[0], (*v)[1], (*v)[2]);
+  std::fflush(stdout);
 }
 
 void Controller::JoystickUpdate() {

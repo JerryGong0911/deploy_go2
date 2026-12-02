@@ -1,6 +1,7 @@
 #ifndef __CONTROLLER_HPP__
 #define __CONTROLLER_HPP__
 
+#include <array>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -62,6 +63,7 @@ class Controller {
   void LowCmdWriteHandler();
   void FSMHandler();
   void LowCtrlHandler();
+  void PrintCmdHandler();
   int QueryMotionStatus();
   std::vector<float> ComputeObs();
 
@@ -78,7 +80,7 @@ class Controller {
       unitree_go::msg::dds_::WirelessController_>
       joystick_subscriber_;
   unitree::common::ThreadPtr low_cmd_write_thread_ptr_, fsm_thread_ptr_,
-      low_ctrl_thread_ptr_;
+      low_ctrl_thread_ptr_, print_thread_ptr_;
   unitree::robot::b2::MotionSwitcherClient msc_;
   unitree::robot::go2::SportClient sc_;
 
@@ -94,6 +96,9 @@ class Controller {
 
   // Heading closed loop (heading_command in go2.yaml).
   bool heading_mode_ = false;  // true: hold heading when the stick is released
+  // print_cmd: velocity command [vx, vy, wz] in m/s, rad/s for the terminal.
+  bool print_cmd_ = false;
+  DataBuffer<std::array<float, 3>> vel_cmd_print_;
 
   // Depth input (see the "depth" block in go2.yaml).
   bool depth_enable_ = false;
