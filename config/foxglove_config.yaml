@@ -1,0 +1,65 @@
+#
+# go2_foxglove_bridge (debug/): DDS (unitree_sdk2) -> Foxglove, for debugging.
+# Subscribe only: it never publishes on DDS, so it cannot command the robot.
+# Run from build/:  ./go2_foxglove_bridge [config path]
+# (default ../config/foxglove_config.yaml)
+#
+# Mirrors unitree_mujoco's Foxglove bridge (simulate_python/visualize_debug,
+# FOXGLOVE_* in its config.py): the topics both have use the same names and
+# message layout, so one Foxglove layout works in simulation and on the robot:
+#   /motors           per joint (FR_hip ... RL_calf, DDS motor order): q, dq,
+#                     tau_est and, once a lowcmd arrived, q_des, dq_des, kp, kd,
+#                     tau_ff, q_err; e.g. /motors.FR_calf.q vs /motors.FR_calf.q_des
+#   /lowcmd           rt/lowcmd as received: motor_cmd[0..12) mode, q, dq, kp, kd, tau
+#   /imu              quat (wxyz), rpy (roll, pitch, yaw, rad), gyro, acc
+#   /depth/processed  32FC1 network input in [0, 1] (what rt/depth_image carries)
+#   /depth/processed/camera_info  training camera intrinsics (depth_hfov), same
+#                     stamp / frame: the 3D panel draws its view frustum
+# Robot only (the simulator has /base, /contacts, /sim_stats instead):
+#   /motors           + temp (deg C) per joint, tick (LowState tick)
+#   /lowstate         tick, foot_force (FR, FL, RR, RL), power_v, power_a
+#   /joystick         lx, ly, rx, ry, keys and buttons by name
+#   /bridge_stats     lowstate / lowcmd / joystick / depth rate (Hz),
+#                     lowcmd_age_ms, depth_age_ms (capture stamp -> now)
+# JSON topics have a JSON schema, so Plot autocompletes the paths.
+
+# DDS side, same selection as go2_deploy_cpp (set independently: the bridge may
+# run on another machine, e.g. a laptop wired to the robot):
+#   real_robot: true  -> DDS domain 0 on network_interface
+#   real_robot: false -> unitree_mujoco, DDS domain sim_domain_id on "lo"
+real_robot: false
+network_interface: "eth0"   # NIC connected to the robot network (real_robot only)
+sim_domain_id: 1            # unitree_mujoco config.py DOMAIN_ID
+
+# DDS topics (subscribed only)
+lowstate_topic: "rt/lowstate"
+lowcmd_topic: "rt/lowcmd"
+joystick_topic: "rt/wirelesscontroller"
+depth_topic: "rt/depth_image"   # go2.yaml depth.topic / unitree_mujoco DEPTH_TOPIC
+
+# Foxglove WebSocket server: Foxglove -> Open connection -> Foxglove WebSocket
+# -> ws://<host>:<port>
+host: "127.0.0.1"           # FOXGLOVE_HOST; "0.0.0.0" to connect from another
+                            # machine (e.g. the bridge runs on the robot)
+port: 8765                  # FOXGLOVE_PORT. This bridge also serves the
+                            # simulation; keep unitree_mujoco's own bridge off
+                            # (its config.py USE_FOXGLOVE), it uses 8765 too
+state_hz: 50                # FOXGLOVE_STATE_HZ: max rate of /motors, /imu,
+                            # /lowstate, /joystick; /bridge_stats rate
+# Also record everything to an MCAP file, "" = off. strftime codes are
+# expanded, e.g. "../log/go2_%Y%m%d_%H%M%S.mcap" (relative to build/)
+mcap_path: ""               # FOXGLOVE_MCAP_PATH
+
+lowcmd: true                # /lowcmd (the q_des ... in /motors need the
+                            # subscription anyway)
+lowcmd_hz: 0                # max /lowcmd rate, 0 = every message (500 Hz from
+                            # go2_deploy_cpp, as unitree_mujoco logs it)
+joystick: true              # /joystick
+depth_processed: true       # FOXGLOVE_DEPTH_PROCESSED: /depth/processed, every frame
+depth_frame_id: "depth_front_optical"   # image frame, as unitree_mujoco's
+                            # "<camera>_optical" for its depth_front camera
+depth_hfov: 78.0            # deg, training camera horizontal FOV for
+                            # /depth/processed/camera_info: must match go2.yaml
+                            # depth.hfov (vfov follows from height / width)
+
+report_interval: 5.0        # s between rate reports on stdout, 0 = off
