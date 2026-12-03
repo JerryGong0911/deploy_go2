@@ -37,7 +37,7 @@ Edit `config/go2.yaml` to modify:
 ## Architecture
 
 ### Inference (`inference/{src,inc}`) -> `go2_deploy_cpp`
-- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz, fsm 100 Hz, low_ctrl 50 Hz, print_cmd 5 Hz), gamepad state machine, velocity command (heading hold, lateral lock); each control step runs `PolicyRunner` (shadow mode) and sends the command of the active mode
+- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz: resend; low_ctrl 50 Hz: gamepad state machine, velocity command with heading hold / lateral lock, `PolicyRunner` every step in shadow mode, command of the active mode; print_cmd 5 Hz)
 - `PolicyRunner` (`policy_runner.cpp`): the networks in action space -- observation, history (`obs_buf.cpp`), encoder, policy, last-action feedback; checks model inputs against the config at startup
 - `DepthInput` (`depth_input.cpp`): subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; does not link `go2_perception`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`; holds the input refreshed every `depth.update_interval` steps
 - `LegCmd` (`leg_cmd.cpp`): joint space -- leg joint <-> motor slot mapping, action <-> joint target, and the stand / damp / move-to-default (2 s interpolation) commands

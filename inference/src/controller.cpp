@@ -10,6 +10,15 @@
 #define TOPIC_LOWSTATE "rt/lowstate"
 #define TOPIC_JOYSTICK "rt/wirelesscontroller"
 
+namespace {
+// One complete line on stderr in a single write, so it is not interleaved
+// with the print_cmd status line ("\r\33[K" clears that line first).
+void LogLine(const std::string& text) {
+  const std::string line = "\r\33[K" + text + "\n";
+  std::fwrite(line.data(), 1, line.size(), stderr);
+}
+}  // namespace
+
 // ===========================================================================
 // Construction
 // ===========================================================================
@@ -84,13 +93,11 @@ void Controller::InitChannels() {
       1);
 }
 
-// low_cmd_write 500 Hz, fsm_handler 100 Hz, low_ctrl 50 Hz, print_cmd 5 Hz.
+// low_cmd_write 500 Hz, low_ctrl 50 Hz, print_cmd 5 Hz.
 void Controller::StartThreads() {
   low_cmd_write_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
       "low_cmd_write", UT_CPU_ID_NONE, 2000, &Controller::LowCmdWriteHandler,
       this);
-  fsm_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
-      "fsm_handler", UT_CPU_ID_NONE, 10000, &Controller::FSMHandler, this);
   low_ctrl_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
       "low_ctrl", UT_CPU_ID_NONE, 20000, &Controller::LowCtrlHandler, this);
   if (print_cmd_)
@@ -137,33 +144,18 @@ void Controller::LowCmdWriteHandler() {
   }
 }
 
-void Controller::FSMHandler() {
-  JoystickUpdate();
-  UpdateMode();
-  UpdateLateralLock();
-}
-
 void Controller::LowCtrlHandler() {
   // No state yet: keep publishing the current (initial) command.
   auto low_state = low_state_.GetDataPtr();
   if (!low_state)
     return;
 
-  // Snapshot the flags once so this step sees a consistent mode.
-  const bool is_default = default_, is_move = move_, is_ready = ready_;
+  // Gamepad: mode (L2 / R2 / L1+A) and lateral lock (Y / R1+Y).
+  JoystickUpdate();
+  UpdateMode();
+  UpdateLateralLock();
 
-  // Run the policy every step (shadow mode) so the observation history,
-  // latent and any recurrent (GRU) hidden state are current at hand-over.
-  policy_active_ = !is_default && is_move && is_ready;
-  LowCmdPtr policy_cmd = Forward(*low_state);
-
-  LowCmdPtr target_cmd =
-      SelectTargetCmd(is_default, is_ready, policy_cmd, *low_state);
-  // Policy output not executed: feed back the action equivalent of the
-  // command actually sent, so the history stays self-consistent.
-  if (target_cmd != policy_cmd)
-    policy_.SetLastAction(legs_.ToActions(*target_cmd));
-  low_cmd_.SetDataPtr(target_cmd);
+  low_cmd_.SetDataPtr(ControlStep(*low_state));
 }
 
 // print_cmd thread (5 Hz): refresh one terminal line with the velocity
@@ -178,7 +170,7 @@ void Controller::PrintCmdHandler() {
 }
 
 // ===========================================================================
-// FSM thread
+// Gamepad (low_ctrl thread)
 // ===========================================================================
 
 void Controller::JoystickUpdate() {
@@ -199,14 +191,14 @@ void Controller::JoystickUpdate() {
 // L2: default pose, R2: damping, L1+A: policy control (once ready).
 void Controller::UpdateMode() {
   if (gamepad_.L2.pressed) {
-    default_ = true;
+    mode_.default_pose = true;
   } else if (gamepad_.R2.pressed) {
-    default_ = false;
-    ready_ = false;
+    mode_.default_pose = false;
+    mode_.ready = false;
   } else if (gamepad_.A.pressed && gamepad_.L1.pressed) {
-    if (ready_) {
-      move_ = true;
-      default_ = false;
+    if (mode_.ready) {
+      mode_.move = true;
+      mode_.default_pose = false;
     }
   }
 }
@@ -214,19 +206,38 @@ void Controller::UpdateMode() {
 // In control mode: Y locks the lateral velocity (vy = 0), R1+Y unlocks it.
 // Decided on the Y press edge, so hold R1 first, then press Y.
 void Controller::UpdateLateralLock() {
-  if (!(gamepad_.Y.on_press && move_ && ready_ && !default_))
+  if (!(gamepad_.Y.on_press && mode_.move && mode_.ready &&
+        !mode_.default_pose))
     return;
   const bool enable = gamepad_.R1.pressed;
   if (enable != lateral_enabled_) {
     lateral_enabled_ = enable;
-    std::cout << "\r\33[KLateral velocity: " << (enable ? "on" : "off")
-              << std::endl;
+    LogLine(std::string("Lateral velocity: ") + (enable ? "on" : "off"));
   }
 }
 
 // ===========================================================================
 // Control step (low_ctrl thread)
 // ===========================================================================
+
+// Policy step (shadow mode) + the command of the current mode.
+LowCmdPtr Controller::ControlStep(
+    const unitree_go::msg::dds_::LowState_& low_state) {
+  // Copy: SelectTargetCmd may set mode_.ready when MoveToDefault completes.
+  const ModeFlags mode = mode_;
+
+  // Run the policy every step (shadow mode) so the observation history,
+  // latent and any recurrent (GRU) hidden state are current at hand-over.
+  policy_active_ = !mode.default_pose && mode.move && mode.ready;
+  LowCmdPtr policy_cmd = Forward(low_state);
+
+  LowCmdPtr target_cmd = SelectTargetCmd(mode, policy_cmd, low_state);
+  // Policy output not executed: feed back the action equivalent of the
+  // command actually sent, so the history stays self-consistent.
+  if (target_cmd != policy_cmd)
+    policy_.SetLastAction(legs_.ToActions(*target_cmd));
+  return target_cmd;
+}
 
 // One policy step: state + command (+ depth) -> action -> LowCmd.
 LowCmdPtr Controller::Forward(
@@ -256,6 +267,7 @@ void Controller::ReadLowState(
 // (legged_gym: yaw rate = wrap_to_pi(target - heading)). While the stick is
 // moved or the policy is not driving, the target follows the current yaw.
 std::array<float, 3> Controller::ComputeVelCmd() {
+  // Sticks are zero until the first joystick message.
   std::array<float, 3> vel_cmd{gamepad_.ly * max_cmd_[0],
                                -gamepad_.lx * max_cmd_[1],
                                -gamepad_.rx * max_cmd_[2]};
@@ -274,17 +286,17 @@ std::array<float, 3> Controller::ComputeVelCmd() {
 // Command actually sent this step. MoveToDefault progress is reset whenever
 // it is not running, so every new request starts from the current pose.
 LowCmdPtr Controller::SelectTargetCmd(
-    bool is_default, bool is_ready, const LowCmdPtr& policy_cmd,
+    const ModeFlags& mode, const LowCmdPtr& policy_cmd,
     const unitree_go::msg::dds_::LowState_& low_state) {
-  if (is_default && !is_ready) {
+  if (mode.default_pose && !mode.ready) {
     bool done = false;
     LowCmdPtr cmd = legs_.MoveToDefault(low_state, &done);
     if (done)
-      ready_ = true;
+      mode_.ready = true;
     return cmd;
   }
   legs_.ResetMoveToDefault();
-  if (is_default)
+  if (mode.default_pose)
     return legs_.DefaultStand();
   if (policy_active_)
     return policy_cmd;

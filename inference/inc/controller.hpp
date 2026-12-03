@@ -2,7 +2,6 @@
 #define __CONTROLLER_HPP__
 
 #include <array>
-#include <atomic>
 #include <string>
 #include <unitree/idl/go2/LowCmd_.hpp>
 #include <unitree/idl/go2/LowState_.hpp>
@@ -16,6 +15,13 @@
 #include "leg_cmd.hpp"
 #include "motion_service.hpp"
 #include "policy_runner.hpp"
+
+// Mode selected with the gamepad (see Controller::UpdateMode).
+struct ModeFlags {
+  bool move = false;          // L1+A: policy control requested
+  bool ready = false;         // default pose reached (MoveToDefault done)
+  bool default_pose = false;  // L2: go to / hold the default pose
+};
 
 // Ties the parts together: DDS I/O, gamepad state machine, and the control
 // loop that runs PolicyRunner every step and sends the LowCmd of the active
@@ -35,21 +41,20 @@ class Controller {
 
   // Thread entry points.
   void LowCmdWriteHandler();  // low_cmd_write, 500 Hz
-  void FSMHandler();          // fsm_handler, 100 Hz
   void LowCtrlHandler();      // low_ctrl, 50 Hz
   void PrintCmdHandler();     // print_cmd, 5 Hz
 
-  // FSM thread.
+  // Gamepad (low_ctrl thread).
   void JoystickUpdate();
   void UpdateMode();
   void UpdateLateralLock();
 
   // Control step (low_ctrl thread).
+  LowCmdPtr ControlStep(const unitree_go::msg::dds_::LowState_& low_state);
   LowCmdPtr Forward(const unitree_go::msg::dds_::LowState_& low_state);
   void ReadLowState(const unitree_go::msg::dds_::LowState_& low_state);
   std::array<float, 3> ComputeVelCmd();
-  LowCmdPtr SelectTargetCmd(bool is_default, bool is_ready,
-                            const LowCmdPtr& policy_cmd,
+  LowCmdPtr SelectTargetCmd(const ModeFlags& mode, const LowCmdPtr& policy_cmd,
                             const unitree_go::msg::dds_::LowState_& low_state);
 
  private:
@@ -68,28 +73,28 @@ class Controller {
   unitree::robot::ChannelSubscriberPtr<
       unitree_go::msg::dds_::WirelessController_>
       joystick_subscriber_;
-  unitree::common::ThreadPtr low_cmd_write_thread_ptr_, fsm_thread_ptr_,
-      low_ctrl_thread_ptr_, print_thread_ptr_;
 
+  // Config.
   bool real_robot_ = false;
-  Gamepad gamepad_;
   std::vector<float> max_cmd_;  // stick full scale -> [vx, vy, wz]
+  bool heading_mode_ = false;   // heading_command: hold heading on release
+  bool print_cmd_ = false;      // print the velocity command at 5 Hz
 
-  // Heading closed loop (heading_command in go2.yaml).
-  bool heading_mode_ = false;  // true: hold heading when the stick is released
-  // Lateral velocity: Y disables (vy = 0), R1+Y enables, in control mode.
-  std::atomic<bool> lateral_enabled_{true};
-  // print_cmd: velocity command [vx, vy, wz] in m/s, rad/s for the terminal.
-  bool print_cmd_ = false;
+  // print_cmd: velocity command [vx, vy, wz] in m/s, rad/s (low_ctrl -> print).
   DataBuffer<std::array<float, 3>> vel_cmd_print_;
 
-  // Mode flags, set by the FSM (ready_ also by MoveToDefault completion).
-  bool move_ = false, ready_ = false, default_ = false;
-
   // Owned by the low_ctrl thread only.
+  Gamepad gamepad_;
+  ModeFlags mode_;
+  bool lateral_enabled_ = true;   // Y: vy = 0, R1+Y: vy from the stick
   RobotState state_;              // raw state of the current step
   bool policy_active_ = false;    // policy output is sent this step
   float heading_target_ = 0.0f;   // heading mode: target yaw [rad]
+
+  // Last members, so they are destroyed first: the SDK thread destructor
+  // cancels its thread before anything the handlers use goes away.
+  unitree::common::ThreadPtr low_cmd_write_thread_ptr_, low_ctrl_thread_ptr_,
+      print_thread_ptr_;
 };
 
 #endif

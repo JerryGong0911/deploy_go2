@@ -62,8 +62,6 @@ class DepthInput {
   float timeout_ = 0.5f;        // s without a new frame before warning
 
   DataBuffer<Frame> frame_;  // latest frame from the DDS thread
-  unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>
-      subscriber_;
 
   // DDS thread only.
   std::chrono::steady_clock::time_point err_warn_;
@@ -73,6 +71,11 @@ class DepthInput {
   std::vector<float> input_;  // held between refreshes
   int step_ = 0;
   std::chrono::steady_clock::time_point stale_warn_;
+
+  // Last member, so it is destroyed (callback stopped) before the state the
+  // callback uses.
+  unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>
+      subscriber_;
 };
 
 #endif  // INFERENCE_INC_DEPTH_INPUT_HPP_
