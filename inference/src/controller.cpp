@@ -120,7 +120,8 @@ Controller::Controller(const std::string& config_path) {
     }
     std::cout << "Get depth image Succeeded." << std::endl;
   } else if (depth_enable_) {
-    std::cout << "Simulation: depth input is zero until a frame arrives on "
+    std::cout << "Simulation: depth input is zero until unitree_mujoco "
+                 "publishes on "
               << depth_topic_ << std::endl;
   }
 
@@ -376,7 +377,6 @@ void Controller::InitDepth(const YAML::Node& node) {
     std::cout << "Depth input: disabled" << std::endl;
     return;
   }
-  depth_topic_ = node["topic"].as<std::string>();
   const auto target = node["target"].as<std::string>("policy");
   if (target != "policy" && target != "encoder")
     throw std::runtime_error(
@@ -387,14 +387,18 @@ void Controller::InitDepth(const YAML::Node& node) {
     throw std::runtime_error("depth.update_interval must be >= 1");
   depth_timeout_ = node["timeout"].as<float>(0.5f);
   depth_zero_ = node["zero_input"].as<bool>(false);
-  depth_proc_.Init(node);
-  depth_input_.assign(depth_proc_.OutputSize(), 0.0f);
+  depth_topic_ = node["topic"].as<std::string>();
+  depth_width_ = node["width"].as<int>();
+  depth_height_ = node["height"].as<int>();
+  if (depth_width_ <= 0 || depth_height_ <= 0)
+    throw std::runtime_error("depth.width / depth.height must be > 0");
+  depth_input_.assign((size_t)depth_width_ * depth_height_, 0.0f);
 
-  const auto& p = depth_proc_.params();
-  std::cout << "Depth input: topic " << depth_topic_ << " -> " << target << ", "
-            << p.out_height << "x" << p.out_width << ", clip [" << p.near_clip
-            << ", " << p.far_clip << "] m, every " << depth_update_interval_
-            << " step(s)" << std::endl;
+  std::cout << "Depth input: topic " << depth_topic_ << " ("
+            << depth_height_ << "x" << depth_width_ << ", from "
+            << (real_robot_ ? "go2_depth_pub_real" : "unitree_mujoco") << ") -> "
+            << target
+            << ", every " << depth_update_interval_ << " step(s)" << std::endl;
 }
 
 // Fail at startup, not in the control loop, if the models and the config
@@ -419,32 +423,41 @@ void Controller::CheckModelInputs() {
 
   if (depth_enable_) {
     const Model& m = depth_to_encoder_ ? encoder_ : policy_;
-    if (m.InputSize(1) != depth_proc_.OutputSize())
+    if (m.InputSize(1) != depth_input_.size())
       throw std::runtime_error("depth input size " +
                                std::to_string(m.InputSize(1)) +
                                " != depth.height * depth.width (" +
-                               std::to_string(depth_proc_.OutputSize()) + ")");
+                               std::to_string(depth_input_.size()) + ")");
   }
 }
 
-// DDS thread: preprocess here so the control loop only copies the result.
+// DDS thread: frames are already the network input; only check the size.
 void Controller::DepthMsgHandler(const void* message) {
   const auto* msg = (const unitree_go::msg::dds_::HeightMap_*)message;
   std::string err;
-  auto frame = std::make_shared<DepthFrame>();
-  if (msg->data().size() != (size_t)msg->width() * msg->height()) {
+  if (msg->width() != depth_width_ || msg->height() != depth_height_)
+    err = "size " + std::to_string(msg->height()) + "x" +
+          std::to_string(msg->width()) + " != depth.height x depth.width (" +
+          std::to_string(depth_height_) + "x" + std::to_string(depth_width_) +
+          ")";
+  else if (msg->data().size() != (size_t)depth_width_ * depth_height_)
     err = "data size " + std::to_string(msg->data().size()) +
-          " != width * height (" + std::to_string(msg->width()) + "x" +
-          std::to_string(msg->height()) + ")";
-  } else {
-    depth_proc_.Process(msg->data().data(), msg->width(), msg->height(),
-                        &frame->data, &err);
-  }
+          " != width * height";
   if (!err.empty()) {
     if (ShouldWarn(&depth_err_warn_))
       std::cerr << "Dropping depth image: " << err << std::endl;
     return;
   }
+  if (msg->frame_id() != depth_source_) {
+    depth_source_ = msg->frame_id();
+    std::cout << "Depth source: '" << depth_source_ << "'" << std::endl;
+    if (depth_source_ != (real_robot_ ? "real" : "sim"))
+      std::cerr << "WARNING: depth comes from the '" << depth_source_
+                << "' publisher but real_robot is "
+                << (real_robot_ ? "true" : "false") << std::endl;
+  }
+  auto frame = std::make_shared<DepthFrame>();
+  frame->data = msg->data();
   frame->received = std::chrono::steady_clock::now();
   depth_frame_.SetDataPtr(frame);
 }

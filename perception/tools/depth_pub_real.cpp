@@ -1,0 +1,133 @@
+// Real-robot depth publisher (go2_depth_pub_real): RealSense -> DepthProcessor
+// (depth.real: hole fill, denoise, training preprocessing) -> DDS.
+//
+// Runs as its own process so camera I/O (USB stalls, driver hiccups, camera
+// restarts) and the per-pixel filtering never touch the controller's 50 Hz
+// loop. Publishes the network input (see depth_publisher.hpp), so
+// go2_deploy_cpp only copies it.
+//
+// Reads ../config/go2.yaml (run from build/, like go2_deploy_cpp): DDS domain /
+// interface (real_robot), depth.topic, depth.real and depth.real.camera.
+
+#include <unistd.h>
+#include <yaml-cpp/yaml.h>
+#include <exception>
+#include <iostream>
+#include <librealsense2/rs.hpp>
+#include <string>
+#include <vector>
+#include "depth_publisher.hpp"
+
+using depth_pub::stop_signal;
+
+namespace {
+
+// Non-blocking presence check. pipeline::start() blocks inside librealsense
+// while no device is connected and cannot be interrupted by Ctrl+C.
+bool CameraPresent(const std::string& serial) {
+  rs2::context ctx;
+  for (auto&& dev : ctx.query_devices()) {
+    if (serial.empty() || serial == dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER))
+      return true;
+  }
+  return false;
+}
+
+// Opens the camera; returns the depth scale (raw Z16 unit -> meters) and the
+// depth stream intrinsics.
+float StartCamera(rs2::pipeline* pipe, const std::string& serial, int width,
+                  int height, int fps, CameraIntrinsics* intr) {
+  rs2::config cfg;
+  if (!serial.empty())
+    cfg.enable_device(serial);
+  cfg.enable_stream(RS2_STREAM_DEPTH, width, height, RS2_FORMAT_Z16, fps);
+  rs2::pipeline_profile profile = pipe->start(cfg);
+  auto dev = profile.get_device();
+  std::cout << "Camera: " << dev.get_info(RS2_CAMERA_INFO_NAME) << " (S/N "
+            << dev.get_info(RS2_CAMERA_INFO_SERIAL_NUMBER) << "), depth "
+            << width << "x" << height << " @ " << fps << " Hz" << std::endl;
+  const rs2_intrinsics in = profile.get_stream(RS2_STREAM_DEPTH)
+                                .as<rs2::video_stream_profile>()
+                                .get_intrinsics();
+  intr->width = in.width;
+  intr->height = in.height;
+  intr->fx = in.fx;
+  intr->fy = in.fy;
+  intr->ppx = in.ppx;
+  intr->ppy = in.ppy;
+  return dev.first<rs2::depth_sensor>().get_depth_scale();
+}
+
+}  // namespace
+
+int main() {
+  try {
+    YAML::Node config = YAML::LoadFile(depth_pub::kConfigPath);
+    YAML::Node depth = config["depth"];
+    if (!depth)
+      throw std::runtime_error("no 'depth' block in " +
+                               std::string(depth_pub::kConfigPath));
+    YAML::Node cam = depth["real"]["camera"];
+    const std::string serial = cam["serial"].as<std::string>("");
+    const int width = cam["width"].as<int>(640);
+    const int height = cam["height"].as<int>(480);
+    const int fps = cam["fps"].as<int>(30);
+
+    // Same DDS domain / interface selection as go2_deploy_cpp, so the
+    // camera can also be tried against the simulation on a desk.
+    depth_pub::InitDds(config);
+    depth_pub::Publisher publisher(depth, /*real=*/true);
+    depth_pub::InstallSignalHandlers();
+    std::vector<float> meters;
+
+    // Outer loop: (re)open the camera, so unplug / replug recovers.
+    while (!stop_signal) {
+      try {
+        if (!CameraPresent(serial)) {
+          std::cerr << "Waiting for RealSense camera"
+                    << (serial.empty() ? "" : " S/N " + serial) << "..."
+                    << std::endl;
+          sleep(1);
+          continue;
+        }
+        rs2::pipeline pipe;
+        CameraIntrinsics intr;
+        const float scale =
+            StartCamera(&pipe, serial, width, height, fps, &intr);
+        publisher.SetCamera(intr);  // throws if the FOV does not fit: fatal
+        publisher.Reset();
+        std::cout << "Publishing processed depth on " << publisher.topic()
+                  << std::endl;
+
+        while (!stop_signal) {
+          rs2::frameset fs;
+          if (!pipe.try_wait_for_frames(&fs, 1000)) {
+            std::cerr << "No depth frame for 1 s" << std::endl;
+            continue;
+          }
+          rs2::depth_frame f = fs.get_depth_frame();
+          const int w = f.get_width(), h = f.get_height();
+          const int stride = f.get_stride_in_bytes() / 2;
+          const auto* z = static_cast<const uint16_t*>(f.get_data());
+
+          // 0 = no return; DepthProcessor fills / clips it.
+          meters.resize((size_t)w * h);
+          for (int y = 0; y < h; ++y)
+            for (int x = 0; x < w; ++x)
+              meters[(size_t)y * w + x] = z[(size_t)y * stride + x] * scale;
+          publisher.Publish(meters.data(), w, h, depth_pub::WallTimeSec());
+        }
+        pipe.stop();
+      } catch (const rs2::error& e) {
+        std::cerr << "RealSense error: " << e.what() << " -- retrying in 1 s"
+                  << std::endl;
+        sleep(1);
+      }
+    }
+    std::cout << "Depth publisher stopped." << std::endl;
+  } catch (const std::exception& e) {
+    std::cerr << "Fatal: " << e.what() << std::endl;
+    return 1;
+  }
+  return 0;
+}

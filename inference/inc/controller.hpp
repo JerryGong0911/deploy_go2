@@ -15,10 +15,13 @@
 #include <unitree/robot/go2/sport/sport_client.hpp>
 #include <vector>
 #include "data_buffer.hpp"
-#include "depth_processor.hpp"
 #include "joystick.hpp"
 #include "model.hpp"
 #include "obs_buf.hpp"
+
+namespace YAML {
+class Node;
+}
 
 constexpr double PosStopF = (2.146E+9f);
 constexpr double VelStopF = (16000.0f);
@@ -35,7 +38,7 @@ struct Obs {
 
 using LowCmdPtr = std::shared_ptr<unitree_go::msg::dds_::LowCmd_>;
 
-// A preprocessed depth image, ready to feed to the network.
+// A depth network input as received from go2_depth_pub_real / unitree_mujoco.
 struct DepthFrame {
   std::vector<float> data;
   std::chrono::steady_clock::time_point received;
@@ -56,8 +59,8 @@ class Controller {
   void JoystickUpdate();
   void LowStateMsgHandler(const void* message);
   void JoystickMsgHandler(const void* message);
-  void DepthMsgHandler(const void* message);
   void InitDepth(const YAML::Node& node);
+  void DepthMsgHandler(const void* message);
   void CheckModelInputs();
   void UpdateDepthInput();
   void LowCmdWriteHandler();
@@ -100,18 +103,21 @@ class Controller {
   bool print_cmd_ = false;
   DataBuffer<std::array<float, 3>> vel_cmd_print_;
 
-  // Depth input (see the "depth" block in go2.yaml).
+  // Depth input (see the "depth" block in go2.yaml). Images arrive already
+  // processed (go2_depth_pub_real on the robot, unitree_mujoco in sim).
   bool depth_enable_ = false;
   bool depth_to_encoder_ = false;  // false: depth is the policy's 2nd input
   std::string depth_topic_;
+  int depth_width_ = 0, depth_height_ = 0;  // expected network input size
   int depth_update_interval_ = 1;  // control steps per depth refresh
   float depth_timeout_ = 0.5f;     // s without a new frame before warning
   bool depth_zero_ = false;  // zero_input: feed all-zero depth (blind test)
-  DepthProcessor depth_proc_;
   DataBuffer<DepthFrame> depth_frame_;  // latest frame from the DDS thread
   unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>
       depth_subscriber_;
-  std::chrono::steady_clock::time_point depth_err_warn_;  // DDS thread only
+  // DDS thread only.
+  std::chrono::steady_clock::time_point depth_err_warn_;
+  std::string depth_source_;  // frame_id of the last frame ("sim" / "real")
 
   bool real_robot_ = false;
   bool move_ = false, ready_ = false, default_ = false, stop_ = false;

@@ -40,13 +40,24 @@ print_cmd: true             # print the velocity command (m/s, rad/s) at 5 Hz
 max_cmd_slope: [1., 1., 3.]
 
 # Depth image input. Keep disabled until a depth-conditioned model is deployed.
+# Image processing runs where the image is produced, and the finished network
+# input is published; go2_deploy_cpp only receives it:
+#   real robot: go2_depth_pub_real (RealSense)  -> depth.real processing
+#   simulation: unitree_mujoco (depth render)   -> processed there with its
+#               own settings (simulate_python/config.py DEPTH_*), which must
+#               match topic / height / width / hfov / near_clip / far_clip / blur_sigma below
 # Transport: DDS topic of type unitree_go::msg::dds_::HeightMap_ (used as a
-# generic 2D float grid): width, height, data = row-major depth (height*width
-# floats); stamp / frame_id / resolution / origin are ignored.
-# Pipeline: *depth_scale -> crop -> clip -> bilinear resize -> normalize
+# generic 2D float grid): width x height = depth.width x depth.height, data =
+# row-major normalized depth, frame_id = "real" | "sim".
+# Pipeline (perception/DepthProcessor, numpy copy in unitree_mujoco):
+#   *depth_scale -> nearest-neighbour sample at the training camera rays
+#   (pinhole, square pixels, horizontal FOV hfov; uses the source camera
+#   intrinsics, so FOV and principal point match training) -> [real only:
+#   hole fill -> median -> temporal] -> clip -> normalize -> 3x3 blur
 #   out = (clip(d, near, far) - near) / (far - near), in [0, 1]
-# Pixels <= 0 / NaN / inf (no sensor return) are treated as far_clip.
-# All values below must match training.
+# Pixels <= 0 / NaN / inf (no sensor return) become far_clip if still invalid
+# after filtering. depth_scale / filters are in depth.real; hfov / clip / size /
+# blur below must match training (learn/legged_gym cfg.sensor).
 depth:
   enable: true
   topic: "rt/depth_image"
@@ -54,17 +65,29 @@ depth:
   update_interval: 5      # control steps (20 ms) per depth refresh; 5 = 10 Hz
   timeout: 0.5            # s; real robot warns when the latest frame is older
   zero_input: true        # blind test: feed all-zero depth, no subscription/wait
-  depth_scale: 1.0        # raw value -> meters (0.001 if published in mm)
-  crop: [0, 0, 0, 0]      # pixels removed: [top, bottom, left, right]
   near_clip: 0.15         # m
   far_clip: 2.0           # m
   height: 48              # network input rows
   width: 64               # network input cols
-  # Used by go2_depth_pub (separate process): RealSense depth stream. It
-  # publishes full frames in meters on depth.topic, so depth_scale stays 1.0
-  # and crop is in pixels of this resolution.
-  camera:
-    serial: ""            # empty = first camera found
-    width: 424
-    height: 240
-    fps: 30
+  hfov: 78.0              # deg, training camera horizontal FOV (sensor
+                          # horizontal_fov_deg); vfov follows from height / width
+                          # (62.5 deg); must fit in the camera, see depth.real.camera
+  blur_sigma: 1.0         # 3x3 Gaussian on the normalized image (sensor blur /
+                          # blur_sigma), 0 = off
+
+  # Real robot (go2_depth_pub_real): RealSense depth has holes (no return at
+  # edges / shadows / dark or shiny surfaces) and speckle noise. The filters
+  # run on the sampled image (height x width).
+  real:
+    depth_scale: 1.0      # the publisher already converts to meters
+    hole_fill: farthest   # none | farthest | nearest (value of 8-neighbours)
+    hole_fill_iters: 2    # passes; closes holes up to ~2*iters px wide
+    median_kernel: 3      # odd window size, 1 = off
+    temporal_alpha: 1.0   # EMA weight of the new frame, 1.0 = off (adds lag)
+    temporal_delta: 0.1   # m; larger per-pixel changes are not smoothed
+    camera:
+      serial: ""          # empty = first camera found
+      width: 640          # 4:3 like the network input. D435 at 640x480:
+      height: 480         # fx = fy = 388.3, pp (323.8, 237.8), 78.98 x 63.43 deg;
+                          # with the off-centre pp hfov up to ~78.5 fits
+      fps: 30
