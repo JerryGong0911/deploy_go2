@@ -17,7 +17,7 @@ cmake ..
 make -j$(nproc)
 ```
 
-The C++ binary will be at `build/go2_deploy_cpp`. Run it from `build/`: config and model paths are relative to that directory (`../config/go2.yaml`, `../model/`).
+The C++ binary will be at `build/go2_deploy_cpp`. Run it from `build/`: config and model paths are relative to that directory (`../config/go2.yaml`, `../inference/model/`).
 
 With `depth.enable: true`, the depth input arrives already processed on `depth.topic`; the image is processed where it is produced:
 - Real robot: `build/go2_depth_pub_real` (built if librealsense2 is installed), started alongside `go2_deploy_cpp` from `build/`; waits for the camera and reconnects after unplugging
@@ -54,7 +54,7 @@ Edit `config/go2.yaml` to modify:
 
 ### Components
 - `config/go2.yaml`: Robot and policy configuration
-- `model/`: ONNX policy (`policy_1.onnx`) and encoder (`encoder_1.onnx`) models, exported from the TorchScript `.pt` files
+- `inference/model/`: ONNX policy (`policy.onnx`) and encoder (`encoder.onnx`) models, exported from the TorchScript `.pt` files
 
 ### Robot Control Flow
 1. Receive LowState (motor positions, velocities, IMU data)

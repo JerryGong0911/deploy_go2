@@ -7,7 +7,7 @@ This repository deploys RL locomotion policies for Unitree Go2 with a C++ implem
 - `perception/{src,inc,tools}`: depth processing and the RealSense publisher `go2_depth_pub_real`; in simulation unitree_mujoco publishes the processed depth itself (numpy copy of the sim path, keep in sync). `go2_deploy_cpp` only receives the processed input.
 - `CMakeLists.txt`: single top-level build for all targets.
 - `config/go2.yaml`: shared runtime configuration (model paths, gains, scaling, topics).
-- `model/`: ONNX models used at runtime (`policy_1.onnx`, `encoder_1.onnx`), exported from the TorchScript `.pt` files.
+- `inference/model/`: ONNX models used at runtime (`policy.onnx`, `encoder.onnx`), exported from the TorchScript `.pt` files.
 - `CLAUDE.md`: architecture and quick build/run notes for contributors.
 
 When control logic changes here, consider whether the `python` branch needs the same change.
