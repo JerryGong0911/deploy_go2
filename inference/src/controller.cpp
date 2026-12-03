@@ -250,6 +250,7 @@ void Controller::RecordTiming(int64_t start_ns) {
   const double window_s = (now_ns - stats_start_ns_) * 1e-9;
   if (window_s >= kStatsWindowSec) {
     stats_.window_s = window_s;
+    stats_.depth_age_ms = depth_.TakeAgeStats();
     stats_out_.SetData(stats_);
     stats_ = LoopStats();
     stats_start_ns_ = now_ns;
@@ -274,12 +275,20 @@ void Controller::StatusHandler() {
 
 std::string Controller::FormatStats(const LoopStats& st) const {
   char buf[256];
-  std::snprintf(
+  int n = std::snprintf(
       buf, sizeof(buf),
       "loop %.1f Hz: period mean %.2f max %.2f ms, late(>%.0f ms) %d; "
       "step mean %.2f max %.2f ms",
       st.period_ms.n / st.window_s, st.period_ms.Mean(), st.period_ms.max,
       1.5e-3 * kCtrlPeriodUs, st.late, st.step_ms.Mean(), st.step_ms.max);
+  if (depth_.Enabled() && n > 0 && n < (int)sizeof(buf)) {
+    if (st.depth_age_ms.n > 0)
+      std::snprintf(buf + n, sizeof(buf) - n,
+                    "; depth age at refresh mean %.0f max %.0f ms",
+                    st.depth_age_ms.Mean(), st.depth_age_ms.max);
+    else
+      std::snprintf(buf + n, sizeof(buf) - n, "; depth age n/a");
+  }
   return buf;
 }
 

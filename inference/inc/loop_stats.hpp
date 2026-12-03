@@ -23,6 +23,7 @@ struct LoopStats {
   RunningStat period_ms;     // between step starts (nominal 20 ms)
   RunningStat step_ms;       // compute time of one step
   int late = 0;              // periods > 1.5 x nominal
+  RunningStat depth_age_ms;  // depth capture -> fed to the network
 };
 
 #endif  // INFERENCE_INC_LOOP_STATS_HPP_

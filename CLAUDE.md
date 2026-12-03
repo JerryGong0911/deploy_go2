@@ -38,7 +38,7 @@ Edit `config/go2.yaml` to modify:
 ## Architecture
 
 ### Inference (`inference/{src,inc}`) -> `go2_deploy_cpp`
-- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz: resend + command watchdog; low_ctrl 50 Hz: gamepad state machine, LowState watchdog, velocity command with heading hold / lateral lock, `PolicyRunner` every step in shadow mode, command of the active mode; status 5 Hz: loop period / step time every 5 s, plus the velocity command line with `print_cmd`); threads are stopped and joined in the destructor
+- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz: resend + command watchdog; low_ctrl 50 Hz: gamepad state machine, LowState watchdog, velocity command with heading hold / lateral lock, `PolicyRunner` every step in shadow mode, command of the active mode; status 5 Hz: every 5 s loop period / step time and depth capture -> network age (from the message stamp), plus the velocity command line with `print_cmd`); threads are stopped and joined in the destructor
 - `PolicyRunner` (`policy_runner.cpp`): the networks in action space -- observation, history (`obs_buf.cpp`), encoder, policy, last-action feedback; checks model inputs against the config at startup
 - `DepthInput` (`depth_input.cpp`): subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; does not link `go2_perception`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`; holds the input refreshed every `depth.update_interval` steps
 - `LegCmd` (`leg_cmd.cpp`): joint space -- leg joint <-> motor slot mapping, action <-> joint target, and the stand / damp / move-to-default (2 s interpolation) commands
@@ -49,8 +49,8 @@ Edit `config/go2.yaml` to modify:
 ### Perception (`perception/{src,inc,tools}`) -> `go2_perception` + `go2_depth_pub_real`
 - `DepthProcessor` (`depth_processor.cpp`): depth image -> network input: nearest-neighbour sample at the training camera rays (only sampled pixels are scaled to meters; the real publisher passes raw Z16 + the librealsense depth units) -> [filter] -> clip -> normalize -> 3x3 Gaussian blur (`depth.blur_sigma`, reflect-101, as training's `gaussian_blur3x3`). The training camera (`learn/legged_gym` warp camera, `cfg.sensor`) is a pinhole with square pixels and horizontal FOV `depth.hfov`; with the source intrinsics (`SetCamera`, from librealsense on the robot) each output pixel takes the source pixel nearest to its ray, so FOV and principal point match training (the source FOV must cover it, else error). `depth_scale` comes from `depth.real`; hfov/clip/size/blur must match training
 - `DepthFilter` (`depth_filter.cpp`): real robot only, RealSense cleanup on the sampled image (hole fill, median, optional temporal EMA)
-- `depth_publisher.cpp` (`depth_pub::Publisher`): process + publish; message is `unitree_go::msg::dds_::HeightMap_` used as a 2D float grid (`depth.width` x `depth.height`, normalized [0, 1], `frame_id` = `sim` | `real`)
-- `tools/depth_pub_real.cpp`: RealSense publisher main
+- `depth_publisher.cpp` (`depth_pub::Publisher`): process + publish, reports rate / processing time / capture -> publish latency every 5 s; message is `unitree_go::msg::dds_::HeightMap_` used as a 2D float grid (`depth.width` x `depth.height`, normalized [0, 1], `frame_id` = `sim` | `real`)
+- `tools/depth_pub_real.cpp`: RealSense publisher main; stamp = frame capture time on the host clock (librealsense global / system time domain)
 
 ### Components
 - `config/go2.yaml`: Robot and policy configuration

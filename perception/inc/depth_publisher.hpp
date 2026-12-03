@@ -21,7 +21,7 @@ class Node;
 // Message: unitree_go::msg::dds_::HeightMap_ on depth.topic, used as a 2D
 // float grid: width x height = depth.width x depth.height, data = row-major
 // normalized depth in [0, 1], frame_id = "real" | "sim", stamp = capture time
-// (wall clock, s).
+// (wall clock, s; go2_deploy_cpp reports capture -> network age from it).
 namespace depth_pub {
 
 // Relative to build/, where the binaries are run from.
@@ -64,7 +64,19 @@ class Publisher {
 
  private:
   // Publishes out_ (or reports the processing error); returns ok.
-  bool Send(bool ok, const std::string& err, double stamp);
+  bool Send(bool ok, const std::string& err, double stamp,
+            std::chrono::steady_clock::time_point process_start);
+
+  // Count / mean / max over one 5 s report.
+  struct Stat {
+    int n = 0;
+    double sum = 0.0, max = 0.0;
+    void Add(double v) {
+      max = n++ == 0 || v > max ? v : max;
+      sum += v;
+    }
+    double Mean() const { return n ? sum / n : 0.0; }
+  };
 
   std::string topic_;
   DepthProcessor proc_;
@@ -73,6 +85,8 @@ class Publisher {
   unitree_go::msg::dds_::HeightMap_ msg_;
   std::vector<float> out_;
   size_t frames_ = 0;
+  Stat process_ms_;  // DepthProcessor time per frame
+  Stat latency_ms_;  // stamp (capture) -> publish, wall clock
   std::chrono::steady_clock::time_point report_, err_warn_;
 };
 

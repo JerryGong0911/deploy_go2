@@ -7,6 +7,7 @@
 #include <unitree/robot/channel/channel_subscriber.hpp>
 #include <vector>
 #include "data_buffer.hpp"
+#include "loop_stats.hpp"
 
 namespace YAML {
 class Node;
@@ -40,10 +41,16 @@ class DepthInput {
   // frame (and always with zero_input). Empty when disabled.
   const std::vector<float>& Input() const { return input_; }
 
+  // Control thread: capture -> refresh age of the frames taken into Input()
+  // since the last call (from the message stamp, wall clock; frames without
+  // a usable stamp are not counted).
+  RunningStat TakeAgeStats();
+
  private:
   struct Frame {
     std::vector<float> data;
     std::chrono::steady_clock::time_point received;
+    double stamp = 0.0;  // capture time, wall clock [s]; 0 = unknown
   };
 
   void MsgHandler(const void* message);
@@ -70,6 +77,7 @@ class DepthInput {
   // Control thread only.
   std::vector<float> input_;  // held between refreshes
   int step_ = 0;
+  RunningStat age_ms_;
   std::chrono::steady_clock::time_point stale_warn_;
 
   // Last member, so it is destroyed (callback stopped) before the state the

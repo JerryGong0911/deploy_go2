@@ -57,6 +57,17 @@ float StartCamera(rs2::pipeline* pipe, const std::string& serial, int width,
   return dev.first<rs2::depth_sensor>().get_depth_scale();
 }
 
+// Capture time on the host wall clock [s]: the frame timestamp when
+// librealsense maps it to the system clock (global / system time domain),
+// else the time the frame was received.
+double CaptureTimeSec(const rs2::frame& f) {
+  const auto domain = f.get_frame_timestamp_domain();
+  if (domain == RS2_TIMESTAMP_DOMAIN_GLOBAL_TIME ||
+      domain == RS2_TIMESTAMP_DOMAIN_SYSTEM_TIME)
+    return f.get_timestamp() * 1e-3;  // ms since epoch
+  return depth_pub::WallTimeSec();
+}
+
 }  // namespace
 
 int main() {
@@ -97,6 +108,7 @@ int main() {
         std::cout << "Publishing processed depth on " << publisher.topic()
                   << std::endl;
 
+        bool domain_reported = false;
         while (!stop_signal) {
           rs2::frameset fs;
           if (!pipe.try_wait_for_frames(&fs, 1000)) {
@@ -104,13 +116,20 @@ int main() {
             continue;
           }
           rs2::depth_frame f = fs.get_depth_frame();
+          if (!domain_reported) {
+            domain_reported = true;
+            std::cout << "Depth timestamp domain: "
+                      << rs2_timestamp_domain_to_string(
+                             f.get_frame_timestamp_domain())
+                      << std::endl;
+          }
           const int stride = f.get_stride_in_bytes() / 2;  // Z16: 2 B/pixel
           const auto* z = static_cast<const uint16_t*>(f.get_data());
 
           // Raw Z16 straight in: only the sampled pixels are converted to
           // meters (* scale). 0 = no return; DepthProcessor fills / clips it.
           publisher.PublishZ16(z, f.get_width(), f.get_height(), stride, scale,
-                               depth_pub::WallTimeSec());
+                               CaptureTimeSec(f));
         }
         pipe.stop();
       } catch (const rs2::error& e) {

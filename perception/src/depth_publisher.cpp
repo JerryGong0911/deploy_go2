@@ -1,5 +1,6 @@
 #include "depth_publisher.hpp"
 #include <yaml-cpp/yaml.h>
+#include <cstdio>
 #include <iostream>
 #include <stdexcept>
 
@@ -81,21 +82,24 @@ void Publisher::SetCamera(const CameraIntrinsics& cam) {
 bool Publisher::Publish(const float* meters, int width, int height,
                         double stamp) {
   std::string err;
+  const auto t0 = std::chrono::steady_clock::now();
   const bool ok = proc_.Process(meters, width, height, &out_, &err);
-  return Send(ok, err, stamp);
+  return Send(ok, err, stamp, t0);
 }
 
 bool Publisher::PublishZ16(const uint16_t* raw, int width, int height,
                            int stride, float units, double stamp) {
   std::string err;
+  const auto t0 = std::chrono::steady_clock::now();
   const bool ok =
       proc_.Process(raw, width, height, stride, units, &out_, &err);
-  return Send(ok, err, stamp);
+  return Send(ok, err, stamp, t0);
 }
 
-bool Publisher::Send(bool ok, const std::string& err, double stamp) {
+bool Publisher::Send(bool ok, const std::string& err, double stamp,
+                     std::chrono::steady_clock::time_point process_start) {
+  const auto now = std::chrono::steady_clock::now();
   if (!ok) {
-    auto now = std::chrono::steady_clock::now();
     if (now - err_warn_ >= std::chrono::seconds(1)) {
       err_warn_ = now;
       std::cerr << "Dropping depth image: " << err << std::endl;
@@ -107,11 +111,24 @@ bool Publisher::Send(bool ok, const std::string& err, double stamp) {
   publisher_->Write(msg_);
 
   ++frames_;
-  auto now = std::chrono::steady_clock::now();
+  process_ms_.Add(
+      std::chrono::duration<double, std::milli>(now - process_start).count());
+  const double latency_ms = (WallTimeSec() - stamp) * 1e3;
+  if (latency_ms >= 0.0 && latency_ms < 10e3)
+    latency_ms_.Add(latency_ms);
+
   if (now - report_ >= std::chrono::seconds(5)) {
-    float dt = std::chrono::duration<float>(now - report_).count();
-    std::cout << "depth: " << frames_ / dt << " Hz on " << topic_ << std::endl;
+    const double dt = std::chrono::duration<double>(now - report_).count();
+    char buf[200];
+    std::snprintf(buf, sizeof(buf),
+                  "depth: %.1f Hz on %s, process mean %.2f max %.2f ms, "
+                  "capture -> publish mean %.1f max %.1f ms",
+                  frames_ / dt, topic_.c_str(), process_ms_.Mean(),
+                  process_ms_.max, latency_ms_.Mean(), latency_ms_.max);
+    std::cout << buf << std::endl;
     frames_ = 0;
+    process_ms_ = Stat();
+    latency_ms_ = Stat();
     report_ = now;
   }
   return true;

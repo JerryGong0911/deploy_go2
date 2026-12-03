@@ -85,8 +85,25 @@ void DepthInput::Update() {
     WarnIfStale(*frame);
   const bool refresh = step_ == 0;
   step_ = (step_ + 1) % update_interval_;
-  if (refresh && frame)
+  if (refresh && frame) {
     input_ = frame->data;
+    // Same machine as the publisher, so the wall clocks agree. Skip stamps
+    // that are missing or not wall time (e.g. a simulation clock).
+    const double age_ms =
+        (std::chrono::duration<double>(
+             std::chrono::system_clock::now().time_since_epoch())
+             .count() -
+         frame->stamp) *
+        1e3;
+    if (frame->stamp > 0.0 && age_ms >= 0.0 && age_ms < 10e3)
+      age_ms_.Add(age_ms);
+  }
+}
+
+RunningStat DepthInput::TakeAgeStats() {
+  const RunningStat s = age_ms_;
+  age_ms_ = RunningStat();
+  return s;
 }
 
 // DDS thread: frames are already the network input; only check the size.
@@ -103,6 +120,7 @@ void DepthInput::MsgHandler(const void* message) {
   auto frame = std::make_shared<Frame>();
   frame->data = msg.data();
   frame->received = std::chrono::steady_clock::now();
+  frame->stamp = msg.stamp();
   frame_.SetDataPtr(frame);
 }
 
