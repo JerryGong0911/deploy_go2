@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <unitree/common/thread/recurrent_thread.hpp>
 #include "unlities.hpp"
 
 #define TOPIC_LOWCMD "rt/lowcmd"
@@ -19,6 +20,16 @@ int64_t NowNs() {
 double AgeSec(int64_t stamp_ns) {
   return (NowNs() - stamp_ns) * 1e-9;
 }
+// Stops a recurrent thread after its current iteration and waits for it.
+// Needed before Controller members go away: the SDK thread destructor only
+// requests cancellation, so a handler could still be running on them.
+void StopThread(unitree::common::ThreadPtr* thread) {
+  if (!*thread)
+    return;
+  std::static_pointer_cast<unitree::common::RecurrentThread>(*thread)->Wait();
+  thread->reset();
+}
+
 // One complete line on stderr in a single write, so it is not interleaved
 // with the print_cmd status line ("\r\33[K" clears that line first).
 void LogLine(const std::string& text) {
@@ -87,15 +98,21 @@ Controller::Controller(const std::string& config_path) {
   std::cout << "Controller initialized." << std::endl;
 }
 
-// Damp before the threads stop, so the robot is not left on the last command.
-// low_cmd_write sends damp_cmd_ from here on, whatever low_ctrl does.
+// Damp before the threads stop, so the robot is not left on the last command
+// (low_cmd_write sends damp_cmd_ from here on, whatever low_ctrl does), then
+// stop and join every thread; low_cmd_write last, so damping is sent until
+// the end.
 Controller::~Controller() {
   if (low_cmd_write_thread_ptr_) {
     shutting_down_ = true;
-    std::cout << "\r\33[KDamping for " << exit_damp_time_ << " s..."
-              << std::endl;
+    char msg[64];
+    std::snprintf(msg, sizeof(msg), "Damping for %.1f s...", exit_damp_time_);
+    LogLine(msg);
     usleep((useconds_t)(exit_damp_time_ * 1e6f));
   }
+  StopThread(&print_thread_ptr_);
+  StopThread(&low_ctrl_thread_ptr_);
+  StopThread(&low_cmd_write_thread_ptr_);
   std::cout << "Controller Done" << std::endl;
 }
 

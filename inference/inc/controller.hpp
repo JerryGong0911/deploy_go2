@@ -112,8 +112,8 @@ class Controller {
   bool policy_active_ = false;    // policy output is sent this step
   float heading_target_ = 0.0f;   // heading mode: target yaw [rad]
 
-  // Last members, so they are destroyed first: the SDK thread destructor
-  // cancels its thread before anything the handlers use goes away.
+  // Stopped and joined in ~Controller (the SDK thread destructor alone only
+  // requests cancellation). Last members, as a second line of defence.
   unitree::common::ThreadPtr low_cmd_write_thread_ptr_, low_ctrl_thread_ptr_,
       print_thread_ptr_;
 };
