@@ -16,6 +16,7 @@
 #include "depth_input.hpp"
 #include "joystick.hpp"
 #include "leg_cmd.hpp"
+#include "loop_stats.hpp"
 #include "motion_service.hpp"
 #include "policy_runner.hpp"
 
@@ -50,7 +51,7 @@ class Controller {
   // Thread entry points.
   void LowCmdWriteHandler();  // low_cmd_write, 500 Hz
   void LowCtrlHandler();      // low_ctrl, 50 Hz
-  void PrintCmdHandler();     // print_cmd, 5 Hz
+  void StatusHandler();       // status, 5 Hz
 
   // Gamepad (low_ctrl thread).
   void JoystickUpdate();
@@ -58,6 +59,8 @@ class Controller {
   void UpdateLateralLock();
 
   // Control step (low_ctrl thread).
+  void RunControlStep();
+  void RecordTiming(int64_t start_ns);
   LowCmdPtr ControlStep(const unitree_go::msg::dds_::LowState_& low_state);
   bool StateTimedOut();
   void EnterDamping();
@@ -66,6 +69,9 @@ class Controller {
   std::array<float, 3> ComputeVelCmd();
   LowCmdPtr SelectTargetCmd(const ModeFlags& mode, const LowCmdPtr& policy_cmd,
                             const unitree_go::msg::dds_::LowState_& low_state);
+
+  // Status thread.
+  std::string FormatStats(const LoopStats& stats) const;
 
  private:
   PolicyRunner policy_;
@@ -90,8 +96,10 @@ class Controller {
   bool heading_mode_ = false;   // heading_command: hold heading on release
   bool print_cmd_ = false;      // print the velocity command at 5 Hz
 
-  // print_cmd: velocity command [vx, vy, wz] in m/s, rad/s (low_ctrl -> print).
+  // low_ctrl -> status thread: velocity command [vx, vy, wz] in m/s, rad/s
+  // (print_cmd) and the finished loop timing window.
   DataBuffer<std::array<float, 3>> vel_cmd_print_;
+  DataBuffer<LoopStats> stats_out_;
 
   // Safety watchdog. Stamps are steady_clock ns.
   float state_timeout_ = 0.1f;   // s
@@ -111,11 +119,13 @@ class Controller {
   RobotState state_;              // raw state of the current step
   bool policy_active_ = false;    // policy output is sent this step
   float heading_target_ = 0.0f;   // heading mode: target yaw [rad]
+  LoopStats stats_;               // current timing window
+  int64_t last_step_ns_ = 0, stats_start_ns_ = 0;
 
   // Stopped and joined in ~Controller (the SDK thread destructor alone only
   // requests cancellation). Last members, as a second line of defence.
   unitree::common::ThreadPtr low_cmd_write_thread_ptr_, low_ctrl_thread_ptr_,
-      print_thread_ptr_;
+      status_thread_ptr_;
 };
 
 #endif

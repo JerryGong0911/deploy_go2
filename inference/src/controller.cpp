@@ -12,6 +12,9 @@
 #define TOPIC_JOYSTICK "rt/wirelesscontroller"
 
 namespace {
+constexpr int kCtrlPeriodUs = 20000;  // low_ctrl, 50 Hz (training dt)
+constexpr double kStatsWindowSec = 5.0;
+
 int64_t NowNs() {
   return std::chrono::duration_cast<std::chrono::nanoseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -110,7 +113,7 @@ Controller::~Controller() {
     LogLine(msg);
     usleep((useconds_t)(exit_damp_time_ * 1e6f));
   }
-  StopThread(&print_thread_ptr_);
+  StopThread(&status_thread_ptr_);
   StopThread(&low_ctrl_thread_ptr_);
   StopThread(&low_cmd_write_thread_ptr_);
   std::cout << "Controller Done" << std::endl;
@@ -135,18 +138,17 @@ void Controller::InitChannels() {
       1);
 }
 
-// low_cmd_write 500 Hz, low_ctrl 50 Hz, print_cmd 5 Hz.
+// low_cmd_write 500 Hz, low_ctrl 50 Hz, status 5 Hz.
 void Controller::StartThreads() {
   cmd_stamp_ns_ = NowNs();  // the initial command counts as fresh
   low_cmd_write_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
       "low_cmd_write", UT_CPU_ID_NONE, 2000, &Controller::LowCmdWriteHandler,
       this);
   low_ctrl_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
-      "low_ctrl", UT_CPU_ID_NONE, 20000, &Controller::LowCtrlHandler, this);
-  if (print_cmd_)
-    print_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
-        "print_cmd", UT_CPU_ID_NONE, 200000, &Controller::PrintCmdHandler,
-        this);
+      "low_ctrl", UT_CPU_ID_NONE, kCtrlPeriodUs, &Controller::LowCtrlHandler,
+      this);
+  status_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
+      "status", UT_CPU_ID_NONE, 200000, &Controller::StatusHandler, this);
 }
 
 // ===========================================================================
@@ -197,6 +199,12 @@ void Controller::LowCmdWriteHandler() {
 }
 
 void Controller::LowCtrlHandler() {
+  const int64_t start_ns = NowNs();
+  RunControlStep();
+  RecordTiming(start_ns);
+}
+
+void Controller::RunControlStep() {
   // No state yet: keep publishing the current (initial) command.
   auto low_state = low_state_.GetDataPtr();
   if (!low_state)
@@ -224,15 +232,55 @@ void Controller::LowCtrlHandler() {
     cmd_fault_ = false;
 }
 
-// print_cmd thread (5 Hz): refresh one terminal line with the velocity
-// command, so console I/O never runs in the control loop.
-void Controller::PrintCmdHandler() {
+// Period and compute time of the step that started at start_ns; hands a
+// finished window to the status thread every kStatsWindowSec.
+void Controller::RecordTiming(int64_t start_ns) {
+  const int64_t now_ns = NowNs();
+  stats_.step_ms.Add((now_ns - start_ns) * 1e-6);
+  if (last_step_ns_ != 0) {
+    const double period_ms = (start_ns - last_step_ns_) * 1e-6;
+    stats_.period_ms.Add(period_ms);
+    if (period_ms > 1.5e-3 * kCtrlPeriodUs)
+      ++stats_.late;
+  } else {
+    stats_start_ns_ = start_ns;
+  }
+  last_step_ns_ = start_ns;
+
+  const double window_s = (now_ns - stats_start_ns_) * 1e-9;
+  if (window_s >= kStatsWindowSec) {
+    stats_.window_s = window_s;
+    stats_out_.SetData(stats_);
+    stats_ = LoopStats();
+    stats_start_ns_ = now_ns;
+  }
+}
+
+// status thread (5 Hz): console output, so it never runs in the control
+// loop. Loop timing every kStatsWindowSec; with print_cmd, one terminal line
+// with the velocity command, refreshed in place.
+void Controller::StatusHandler() {
+  if (auto st = stats_out_.GetDataPtr(/*clear=*/true))
+    LogLine(FormatStats(*st));
+  if (!print_cmd_)
+    return;
   auto v = vel_cmd_print_.GetDataPtr();
   if (!v)
     return;
   std::printf("\rcmd  vx %+5.2f m/s  vy %+5.2f m/s  wz %+5.2f rad/s\33[K",
               (*v)[0], (*v)[1], (*v)[2]);
   std::fflush(stdout);
+}
+
+std::string Controller::FormatStats(const LoopStats& st) const {
+  char buf[256];
+  std::snprintf(
+      buf, sizeof(buf),
+      "loop %.1f Hz: period mean %.2f max %.2f ms, late(>%.0f ms) %d; "
+      "step mean %.2f max %.2f ms",
+      st.period_ms.n / st.window_s, st.period_ms.Mean(), st.period_ms.max,
+      1.5e-3 * kCtrlPeriodUs, st.late, st.step_ms.Mean(), st.step_ms.max);
+  return buf;
 }
 
 // ===========================================================================
