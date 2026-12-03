@@ -1,0 +1,78 @@
+#ifndef INFERENCE_INC_DEPTH_INPUT_HPP_
+#define INFERENCE_INC_DEPTH_INPUT_HPP_
+
+#include <chrono>
+#include <string>
+#include <unitree/idl/go2/HeightMap_.hpp>
+#include <unitree/robot/channel/channel_subscriber.hpp>
+#include <vector>
+#include "data_buffer.hpp"
+
+namespace YAML {
+class Node;
+}
+
+// Depth network input (the "depth" block in go2.yaml). Images arrive over DDS
+// already processed (go2_depth_pub_real on the robot, unitree_mujoco in sim);
+// here they are only checked and held for the control loop.
+//
+// Threads: the DDS callback stores the latest frame; Update() and Input() run
+// in the control thread.
+class DepthInput {
+ public:
+  DepthInput() = default;
+  DepthInput(const DepthInput&) = delete;
+  DepthInput& operator=(const DepthInput&) = delete;
+
+  // Reads the config (node may be undefined = disabled).
+  void Init(const YAML::Node& node, bool real_robot);
+  // Subscribes to depth.topic, unless disabled or zero_input.
+  void Subscribe();
+  // Real robot: block until the first frame. Simulation: the input stays
+  // zero until one arrives.
+  void WaitFirstFrame();
+  // Control thread: refresh the held input every update_interval steps.
+  void Update();
+
+  bool Enabled() const { return enable_; }
+  bool ToEncoder() const { return to_encoder_; }  // false: policy's input
+  // Network input, height * width floats in [0, 1]; zeros until the first
+  // frame (and always with zero_input). Empty when disabled.
+  const std::vector<float>& Input() const { return input_; }
+
+ private:
+  struct Frame {
+    std::vector<float> data;
+    std::chrono::steady_clock::time_point received;
+  };
+
+  void MsgHandler(const void* message);
+  std::string Validate(const unitree_go::msg::dds_::HeightMap_& msg) const;
+  void CheckSource(const std::string& frame_id);
+  void WarnIfStale(const Frame& frame);
+
+  // Config.
+  bool enable_ = false;
+  bool real_robot_ = false;
+  bool to_encoder_ = false;
+  bool zero_ = false;  // zero_input: feed all-zero depth (blind test)
+  std::string topic_;
+  int width_ = 0, height_ = 0;  // expected network input size
+  int update_interval_ = 1;     // control steps per refresh
+  float timeout_ = 0.5f;        // s without a new frame before warning
+
+  DataBuffer<Frame> frame_;  // latest frame from the DDS thread
+  unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>
+      subscriber_;
+
+  // DDS thread only.
+  std::chrono::steady_clock::time_point err_warn_;
+  std::string source_;  // frame_id of the last frame ("sim" / "real")
+
+  // Control thread only.
+  std::vector<float> input_;  // held between refreshes
+  int step_ = 0;
+  std::chrono::steady_clock::time_point stale_warn_;
+};
+
+#endif  // INFERENCE_INC_DEPTH_INPUT_HPP_

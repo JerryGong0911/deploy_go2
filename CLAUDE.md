@@ -37,10 +37,13 @@ Edit `config/go2.yaml` to modify:
 ## Architecture
 
 ### Inference (`inference/{src,inc}`) -> `go2_deploy_cpp`
-- `Controller` class: Main controller in `controller.cpp`; subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; does not link `go2_perception`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`
+- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz, fsm 100 Hz, low_ctrl 50 Hz, print_cmd 5 Hz), gamepad state machine, velocity command (heading hold, lateral lock); each control step runs `PolicyRunner` (shadow mode) and sends the command of the active mode
+- `PolicyRunner` (`policy_runner.cpp`): the networks in action space -- observation, history (`obs_buf.cpp`), encoder, policy, last-action feedback; checks model inputs against the config at startup
+- `DepthInput` (`depth_input.cpp`): subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; does not link `go2_perception`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`; holds the input refreshed every `depth.update_interval` steps
+- `LegCmd` (`leg_cmd.cpp`): joint space -- leg joint <-> motor slot mapping, action <-> joint target, and the stand / damp / move-to-default (2 s interpolation) commands
+- `MotionService` (`motion_service.cpp`): real robot only, releases the built-in sport / motion-switcher controller at startup
 - Uses Unitree SDK2 with C++ bindings
 - `Model` class: ONNX Runtime model loading/inference, single-threaded CPU (`model.cpp`). Signature is M data inputs + S state inputs -> 1 + S outputs (S = #outputs - 1), e.g. MLP `(obs)->(out)`, GRU `(obs, h_in)->(out, h_out)`, depth+GRU `(obs, depth, h_in)->(out, h_out)`; states are kept inside `Model`, zero-initialised, and reset with `ResetStates()`
-- `obs_buf.cpp`: Observation history buffer for encoder
 
 ### Perception (`perception/{src,inc,tools}`) -> `go2_perception` + `go2_depth_pub_real`
 - `DepthProcessor` (`depth_processor.cpp`): depth image -> network input: scale -> nearest-neighbour sample at the training camera rays -> [filter] -> clip -> normalize -> 3x3 Gaussian blur (`depth.blur_sigma`, reflect-101, as training's `gaussian_blur3x3`). The training camera (`learn/legged_gym` warp camera, `cfg.sensor`) is a pinhole with square pixels and horizontal FOV `depth.hfov`; with the source intrinsics (`SetCamera`, from librealsense on the robot) each output pixel takes the source pixel nearest to its ray, so FOV and principal point match training (the source FOV must cover it, else error). `depth_scale` comes from `depth.real`; hfov/clip/size/blur must match training
@@ -61,7 +64,8 @@ Edit `config/go2.yaml` to modify:
 6. Send LowCmd with target positions and PD gains
 
 ## Key Files
-- `inference/src/controller.cpp`: `Controller::Forward()` implementation
+- `inference/src/controller.cpp`: `Controller::LowCtrlHandler()` / `Forward()` control step
+- `inference/src/policy_runner.cpp`: observation layout and network inputs
 - `config/go2.yaml`: All tunable parameters
 
 ## Dependencies
