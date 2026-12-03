@@ -37,12 +37,15 @@ int main() {
 
     // Ctrl+C during construction (waiting for LowState / releasing services)
     // keeps the default action and exits immediately: no command is sent yet.
+    // Afterwards Ctrl+C / SIGTERM stop the loop and the Controller damps for
+    // safety.exit_damp_time before its threads stop.
     Controller controller(kConfigPath);
     signal(SIGINT, SignalHandler);
+    signal(SIGTERM, SignalHandler);
     while (!stop_signal) {
       sleep(1);
     }
-    std::cout << "Shutting down..." << std::endl;
+    std::cout << "\r\33[KShutting down..." << std::endl;
   } catch (const std::exception& e) {
     std::cerr << "Fatal: " << e.what() << std::endl;
     return 1;

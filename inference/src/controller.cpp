@@ -11,6 +11,14 @@
 #define TOPIC_JOYSTICK "rt/wirelesscontroller"
 
 namespace {
+int64_t NowNs() {
+  return std::chrono::duration_cast<std::chrono::nanoseconds>(
+             std::chrono::steady_clock::now().time_since_epoch())
+      .count();
+}
+double AgeSec(int64_t stamp_ns) {
+  return (NowNs() - stamp_ns) * 1e-9;
+}
 // One complete line on stderr in a single write, so it is not interleaved
 // with the print_cmd status line ("\r\33[K" clears that line first).
 void LogLine(const std::string& text) {
@@ -33,10 +41,19 @@ Controller::Controller(const std::string& config_path) {
   print_cmd_ = yaml_node["print_cmd"].as<bool>(false);
   std::cout << "Heading command: " << (heading_mode_ ? "on" : "off")
             << std::endl;
+  if (const YAML::Node safety = yaml_node["safety"]) {
+    state_timeout_ = safety["state_timeout"].as<float>(state_timeout_);
+    cmd_timeout_ = safety["cmd_timeout"].as<float>(cmd_timeout_);
+    exit_damp_time_ = safety["exit_damp_time"].as<float>(exit_damp_time_);
+  }
+  std::cout << "Safety: damping if LowState > " << state_timeout_
+            << " s or command > " << cmd_timeout_ << " s old; "
+            << exit_damp_time_ << " s damping on exit" << std::endl;
 
   // --- Parts --------------------------------------------------------------
   legs_.Init(yaml_node);
   low_cmd_.SetDataPtr(LegCmd::Stop());  // motors off until the loop writes
+  damp_cmd_ = legs_.Damp();
 
   depth_.Init(yaml_node["depth"], real_robot_);
   const DepthTarget depth_target = !depth_.Enabled()    ? DepthTarget::kNone
@@ -70,7 +87,15 @@ Controller::Controller(const std::string& config_path) {
   std::cout << "Controller initialized." << std::endl;
 }
 
+// Damp before the threads stop, so the robot is not left on the last command.
+// low_cmd_write sends damp_cmd_ from here on, whatever low_ctrl does.
 Controller::~Controller() {
+  if (low_cmd_write_thread_ptr_) {
+    shutting_down_ = true;
+    std::cout << "\r\33[KDamping for " << exit_damp_time_ << " s..."
+              << std::endl;
+    usleep((useconds_t)(exit_damp_time_ * 1e6f));
+  }
   std::cout << "Controller Done" << std::endl;
 }
 
@@ -95,6 +120,7 @@ void Controller::InitChannels() {
 
 // low_cmd_write 500 Hz, low_ctrl 50 Hz, print_cmd 5 Hz.
 void Controller::StartThreads() {
+  cmd_stamp_ns_ = NowNs();  // the initial command counts as fresh
   low_cmd_write_thread_ptr_ = unitree::common::CreateRecurrentThreadEx(
       "low_cmd_write", UT_CPU_ID_NONE, 2000, &Controller::LowCmdWriteHandler,
       this);
@@ -114,6 +140,7 @@ void Controller::LowStateMsgHandler(const void* message) {
   unitree_go::msg::dds_::LowState_* ptr =
       (unitree_go::msg::dds_::LowState_*)message;
   low_state_.SetData(*ptr);
+  state_stamp_ns_ = NowNs();
 }
 
 void Controller::JoystickMsgHandler(const void* message) {
@@ -127,7 +154,15 @@ void Controller::JoystickMsgHandler(const void* message) {
 // ===========================================================================
 
 void Controller::LowCmdWriteHandler() {
-  if (auto low_cmd_ptr = low_cmd_.GetDataPtr()) {
+  // Watchdog: low_ctrl stopped updating the command (stalled / crashed).
+  const double cmd_age = AgeSec(cmd_stamp_ns_);
+  if (cmd_age > cmd_timeout_ && !cmd_fault_.exchange(true))
+    LogLine("WATCHDOG: no command from the control loop for " +
+            std::to_string(cmd_age) + " s -> damping");
+
+  // On fault / shutdown send damping directly, not low_ctrl's command.
+  const bool damp = cmd_fault_ || shutting_down_;
+  if (auto low_cmd_ptr = damp ? damp_cmd_ : low_cmd_.GetDataPtr()) {
     low_cmd_ptr->head()[0] = 0xFE;
     low_cmd_ptr->head()[1] = 0xEF;
     low_cmd_ptr->level_flag() = 0xFF;
@@ -155,7 +190,21 @@ void Controller::LowCtrlHandler() {
   UpdateMode();
   UpdateLateralLock();
 
-  low_cmd_.SetDataPtr(ControlStep(*low_state));
+  // Watchdog faults below override the gamepad mode of this step.
+  // Command watchdog fired (this loop stalled): latch damping before
+  // publishing again; low_cmd_write keeps damping until the flag is cleared.
+  const bool cmd_fault = cmd_fault_;
+  if (cmd_fault) {
+    EnterDamping();
+    LogLine("Control loop resumed: damping until L2 (stand), then L1+A");
+  }
+
+  // No policy step on a stale state: damping only.
+  LowCmdPtr cmd = StateTimedOut() ? legs_.Damp() : ControlStep(*low_state);
+  low_cmd_.SetDataPtr(cmd);
+  cmd_stamp_ns_ = NowNs();
+  if (cmd_fault)
+    cmd_fault_ = false;
 }
 
 // print_cmd thread (5 Hz): refresh one terminal line with the velocity
@@ -219,6 +268,29 @@ void Controller::UpdateLateralLock() {
 // ===========================================================================
 // Control step (low_ctrl thread)
 // ===========================================================================
+
+// True while LowState is older than state_timeout. Damping is forced while
+// stale (gamepad mode changes are ignored) and stays latched afterwards.
+bool Controller::StateTimedOut() {
+  const double age = AgeSec(state_stamp_ns_);
+  const bool stale = age > state_timeout_;
+  if (stale)
+    EnterDamping();
+  if (stale && !state_stale_) {
+    LogLine("WATCHDOG: no LowState for " + std::to_string(age) +
+            " s -> damping");
+  } else if (!stale && state_stale_) {
+    LogLine("LowState back: damping until L2 (stand), then L1+A");
+  }
+  state_stale_ = stale;
+  return stale;
+}
+
+// Same as R2: damping until L2 (stand up) and L1+A (policy) again.
+void Controller::EnterDamping() {
+  mode_.default_pose = false;
+  mode_.ready = false;
+}
 
 // Policy step (shadow mode) + the command of the current mode.
 LowCmdPtr Controller::ControlStep(

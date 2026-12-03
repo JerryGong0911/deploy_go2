@@ -32,12 +32,13 @@ Edit `config/go2.yaml` to modify:
 - Default joint angles (`default_angles`)
 - Observation/action scaling factors
 - `depth`: depth input (enable, topic, which network takes it, shared preprocessing) with `depth.real` settings for the RealSense publisher (hole fill / denoise, camera: 640x480, 4:3); simulation depth settings live in unitree_mujoco. Real robot waits for the first frame; simulation feeds zeros until one arrives
+- `safety`: watchdog timeouts (`state_timeout`: LowState age, `cmd_timeout`: control-loop command age) that switch to damping latched like R2 (recover with L2, then L1+A), and `exit_damp_time` of damping on Ctrl+C / SIGTERM
 - `obs_history_len`: observation frames stacked as encoder input (5 for the MLP encoder, typically 1 for a GRU encoder); checked against the encoder input size at startup
 
 ## Architecture
 
 ### Inference (`inference/{src,inc}`) -> `go2_deploy_cpp`
-- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz: resend; low_ctrl 50 Hz: gamepad state machine, velocity command with heading hold / lateral lock, `PolicyRunner` every step in shadow mode, command of the active mode; print_cmd 5 Hz)
+- `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz: resend + command watchdog; low_ctrl 50 Hz: gamepad state machine, LowState watchdog, velocity command with heading hold / lateral lock, `PolicyRunner` every step in shadow mode, command of the active mode; print_cmd 5 Hz)
 - `PolicyRunner` (`policy_runner.cpp`): the networks in action space -- observation, history (`obs_buf.cpp`), encoder, policy, last-action feedback; checks model inputs against the config at startup
 - `DepthInput` (`depth_input.cpp`): subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; does not link `go2_perception`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`; holds the input refreshed every `depth.update_interval` steps
 - `LegCmd` (`leg_cmd.cpp`): joint space -- leg joint <-> motor slot mapping, action <-> joint target, and the stand / damp / move-to-default (2 s interpolation) commands
