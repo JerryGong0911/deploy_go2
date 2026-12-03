@@ -80,5 +80,6 @@ Edit `config/foxglove_config.yaml` for `go2_foxglove_bridge` (keys mirror unitre
 
 ## Dependencies
 - CMake >= 3.17 (the Foxglove package config needs it; Ubuntu 20.04 ships 3.16)
+- `library/` is not tracked in git (`.gitignore`): unpack the prebuilt packages below into `library/thirdparty/<package>/{x86_64,aarch64}` yourself
 - C++: `unitree_sdk2` (found with `find_package`; its bundled CycloneDDS 0.10.2 comes as the `ddsc` / `ddscxx` targets), ONNX Runtime 1.22.0 (prebuilt packages in `library/thirdparty/onnxruntime/{x86_64,aarch64}`, chosen by CMake from `CMAKE_SYSTEM_PROCESSOR`; override with `-DORT_DIR=...`), `yaml-cpp`
 - Optional: librealsense2 (system install, e.g. the RealSense apt repo; builds `go2_depth_pub_real`), Foxglove SDK v0.30.2 (builds `go2_foxglove_bridge`; prebuilt packages in `library/thirdparty/foxglove/{x86_64,aarch64}`, override with `-DFOXGLOVE_DIR=...`; target `foxglove_cpp` = static C++ wrapper over `libfoxglove.a`, remote access off, also links on glibc < 2.34)
