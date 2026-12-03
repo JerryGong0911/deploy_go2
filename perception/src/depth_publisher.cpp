@@ -81,7 +81,20 @@ void Publisher::SetCamera(const CameraIntrinsics& cam) {
 bool Publisher::Publish(const float* meters, int width, int height,
                         double stamp) {
   std::string err;
-  if (!proc_.Process(meters, width, height, &out_, &err)) {
+  const bool ok = proc_.Process(meters, width, height, &out_, &err);
+  return Send(ok, err, stamp);
+}
+
+bool Publisher::PublishZ16(const uint16_t* raw, int width, int height,
+                           int stride, float units, double stamp) {
+  std::string err;
+  const bool ok =
+      proc_.Process(raw, width, height, stride, units, &out_, &err);
+  return Send(ok, err, stamp);
+}
+
+bool Publisher::Send(bool ok, const std::string& err, double stamp) {
+  if (!ok) {
     auto now = std::chrono::steady_clock::now();
     if (now - err_warn_ >= std::chrono::seconds(1)) {
       err_warn_ = now;

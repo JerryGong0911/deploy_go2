@@ -131,8 +131,8 @@ bool DepthProcessor::SetCamera(const CameraIntrinsics& cam,
   return true;
 }
 
-bool DepthProcessor::Process(const float* data, int width, int height,
-                             std::vector<float>* out, std::string* error) {
+bool DepthProcessor::CheckInput(int width, int height,
+                                std::string* error) const {
   if (cols_.empty()) {
     *error = "camera not set";
     return false;
@@ -143,8 +143,15 @@ bool DepthProcessor::Process(const float* data, int width, int height,
              std::to_string(cam_.width) + "x" + std::to_string(cam_.height);
     return false;
   }
+  return true;
+}
 
-  // 1: nearest-neighbour sample at the training rays; output 0 marks invalid.
+bool DepthProcessor::Process(const float* data, int width, int height,
+                             std::vector<float>* out, std::string* error) {
+  if (!CheckInput(width, height, error))
+    return false;
+
+  // 1: nearest-neighbour sample at the training rays; 0 marks invalid.
   const int ow = p_.out_width, oh = p_.out_height;
   img_.resize((size_t)ow * oh);
   for (int y = 0; y < oh; ++y) {
@@ -154,6 +161,39 @@ bool DepthProcessor::Process(const float* data, int width, int height,
       img_[(size_t)y * ow + x] = std::isfinite(d) && d > 0.0f ? d : 0.0f;
     }
   }
+  Finish(out);
+  return true;
+}
+
+bool DepthProcessor::Process(const uint16_t* raw, int width, int height,
+                             int stride, float units, std::vector<float>* out,
+                             std::string* error) {
+  if (!CheckInput(width, height, error))
+    return false;
+  if (stride < width) {
+    *error = "Z16 stride " + std::to_string(stride) + " < width " +
+             std::to_string(width);
+    return false;
+  }
+
+  // 1: as the float overload, converting only the sampled pixels. Same op
+  // order as (float)(raw * units) * depth_scale; raw 0 = no return.
+  const int ow = p_.out_width, oh = p_.out_height;
+  img_.resize((size_t)ow * oh);
+  for (int y = 0; y < oh; ++y) {
+    const uint16_t* row = raw + (size_t)rows_[y] * stride;
+    for (int x = 0; x < ow; ++x) {
+      const float m = (float)row[cols_[x]] * units;
+      const float d = m * p_.depth_scale;
+      img_[(size_t)y * ow + x] = std::isfinite(d) && d > 0.0f ? d : 0.0f;
+    }
+  }
+  Finish(out);
+  return true;
+}
+
+void DepthProcessor::Finish(std::vector<float>* out) {
+  const int ow = p_.out_width, oh = p_.out_height;
 
   // 2: real camera cleanup.
   if (filter_)
@@ -188,5 +228,4 @@ bool DepthProcessor::Process(const float* data, int width, int height,
         o[(size_t)y * ow + x] = k0 * up[x] + k1 * mid[x] + k2 * dn[x];
     }
   }
-  return true;
 }

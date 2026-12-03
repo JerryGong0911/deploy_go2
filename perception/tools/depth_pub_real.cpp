@@ -1,4 +1,4 @@
-// Real-robot depth publisher (go2_depth_pub_real): RealSense -> DepthProcessor
+// Real-robot depth publisher (go2_depth_pub_real): RealSense Z16 -> DepthProcessor
 // (depth.real: hole fill, denoise, training preprocessing) -> DDS.
 //
 // Runs as its own process so camera I/O (USB stalls, driver hiccups, camera
@@ -15,7 +15,6 @@
 #include <iostream>
 #include <librealsense2/rs.hpp>
 #include <string>
-#include <vector>
 #include "depth_publisher.hpp"
 
 using depth_pub::stop_signal;
@@ -78,7 +77,6 @@ int main() {
     depth_pub::InitDds(config);
     depth_pub::Publisher publisher(depth, /*real=*/true);
     depth_pub::InstallSignalHandlers();
-    std::vector<float> meters;
 
     // Outer loop: (re)open the camera, so unplug / replug recovers.
     while (!stop_signal) {
@@ -106,16 +104,13 @@ int main() {
             continue;
           }
           rs2::depth_frame f = fs.get_depth_frame();
-          const int w = f.get_width(), h = f.get_height();
-          const int stride = f.get_stride_in_bytes() / 2;
+          const int stride = f.get_stride_in_bytes() / 2;  // Z16: 2 B/pixel
           const auto* z = static_cast<const uint16_t*>(f.get_data());
 
-          // 0 = no return; DepthProcessor fills / clips it.
-          meters.resize((size_t)w * h);
-          for (int y = 0; y < h; ++y)
-            for (int x = 0; x < w; ++x)
-              meters[(size_t)y * w + x] = z[(size_t)y * stride + x] * scale;
-          publisher.Publish(meters.data(), w, h, depth_pub::WallTimeSec());
+          // Raw Z16 straight in: only the sampled pixels are converted to
+          // meters (* scale). 0 = no return; DepthProcessor fills / clips it.
+          publisher.PublishZ16(z, f.get_width(), f.get_height(), stride, scale,
+                               depth_pub::WallTimeSec());
         }
         pipe.stop();
       } catch (const rs2::error& e) {

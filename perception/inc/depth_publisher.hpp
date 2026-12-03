@@ -13,7 +13,7 @@ namespace YAML {
 class Node;
 }
 
-// Used by go2_depth_pub_real: grabs raw depth in meters, processes it with
+// Used by go2_depth_pub_real: grabs raw depth (Z16), processes it with
 // DepthProcessor (depth.real) and publishes the network input, so
 // go2_deploy_cpp only copies it. In simulation unitree_mujoco publishes the
 // same message itself (configured in its own config.py, frame_id "sim").
@@ -52,6 +52,10 @@ class Publisher {
   // camera set with SetCamera) and publish the result. Returns false if the
   // frame was dropped.
   bool Publish(const float* meters, int width, int height, double stamp);
+  // Same for a raw Z16 image (stride pixels per row, units = meters per raw
+  // unit); only the sampled pixels are converted.
+  bool PublishZ16(const uint16_t* raw, int width, int height, int stride,
+                  float units, double stamp);
 
   // Call when the image stream restarts (drops temporal filter history).
   void Reset() { proc_.Reset(); }
@@ -59,6 +63,9 @@ class Publisher {
   const std::string& topic() const { return topic_; }
 
  private:
+  // Publishes out_ (or reports the processing error); returns ok.
+  bool Send(bool ok, const std::string& err, double stamp);
+
   std::string topic_;
   DepthProcessor proc_;
   unitree::robot::ChannelPublisherPtr<unitree_go::msg::dds_::HeightMap_>

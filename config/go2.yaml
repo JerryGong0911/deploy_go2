@@ -86,7 +86,7 @@ depth:
   # edges / shadows / dark or shiny surfaces) and speckle noise. The filters
   # run on the sampled image (height x width).
   real:
-    depth_scale: 1.0      # the publisher already converts to meters
+    depth_scale: 1.0      # extra factor on Z16 * camera depth units (m), keep 1
     hole_fill: farthest   # none | farthest | nearest (value of 8-neighbours)
     hole_fill_iters: 2    # passes; closes holes up to ~2*iters px wide
     median_kernel: 3      # odd window size, 1 = off

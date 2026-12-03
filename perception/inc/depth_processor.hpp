@@ -1,6 +1,7 @@
 #ifndef PERCEPTION_INC_DEPTH_PROCESSOR_HPP_
 #define PERCEPTION_INC_DEPTH_PROCESSOR_HPP_
 
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -32,8 +33,9 @@ struct CameraIntrinsics {
 //                  closest to where its training ray hits the source image,
 //                  using the source intrinsics. So the FOV and the principal
 //                  point match training; the source must cover hfov / vfov.
-//                  Raw value * depth_scale -> meters; invalid (<= 0, NaN,
-//                  inf: no sensor return) stays invalid.
+//                  Only the sampled pixels are converted: raw value
+//                  (* units for Z16) * depth_scale -> meters; invalid (<= 0,
+//                  NaN, inf: no sensor return) stays invalid.
 //   2. filter:     real robot only, see DepthFilter (hole fill, denoise)
 //   3. clip:       to [near_clip, far_clip]; still invalid -> far_clip
 //   4. normalize:  (d - near_clip) / (far_clip - near_clip), in [0, 1]
@@ -87,8 +89,18 @@ class DepthProcessor {
   // *error) otherwise. Not thread-safe (filter state).
   bool Process(const float* data, int width, int height,
                std::vector<float>* out, std::string* error);
+  // Raw Z16 (e.g. RealSense): width x height pixels, stride pixels per row,
+  // units = meters per raw unit (librealsense depth scale). Same result as
+  // converting the whole image to meters (raw * units) and calling the float
+  // overload, but only the sampled pixels are read.
+  bool Process(const uint16_t* raw, int width, int height, int stride,
+               float units, std::vector<float>* out, std::string* error);
 
  private:
+  bool CheckInput(int width, int height, std::string* error) const;
+  // Steps 2-5 on img_ (sampled, meters, 0 = invalid) -> out.
+  void Finish(std::vector<float>* out);
+
   Params p_;
   std::unique_ptr<DepthFilter> filter_;
   CameraIntrinsics cam_;
