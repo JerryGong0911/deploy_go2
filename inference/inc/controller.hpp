@@ -2,6 +2,7 @@
 #define __CONTROLLER_HPP__
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <memory>
 #include <string>
@@ -99,6 +100,8 @@ class Controller {
 
   // Heading closed loop (heading_command in go2.yaml).
   bool heading_mode_ = false;  // true: hold heading when the stick is released
+  // Lateral velocity: Y disables (vy = 0), R1+Y enables, in control mode.
+  std::atomic<bool> lateral_enabled_{true};
   // print_cmd: velocity command [vx, vy, wz] in m/s, rad/s for the terminal.
   bool print_cmd_ = false;
   DataBuffer<std::array<float, 3>> vel_cmd_print_;

@@ -234,6 +234,8 @@ LowCmdPtr Controller::Forward() {
     else
       vel_cmd[2] = WrapToPi(heading_target_ - yaw);
   }
+  if (!lateral_enabled_)
+    vel_cmd[1] = 0.0f;  // lateral velocity locked (Y / R1+Y in FSMHandler)
   for (int i = 0; i < 3; ++i)
     cmd_[i] = vel_cmd[i] * cmd_scale_[i];
   if (print_cmd_)
@@ -321,6 +323,17 @@ void Controller::FSMHandler() {
     if (ready_) {
       move_ = true;
       default_ = false;
+    }
+  }
+
+  // In control mode: Y locks the lateral velocity (vy = 0), R1+Y unlocks it.
+  // Decided on the Y press edge, so hold R1 first, then press Y.
+  if (gamepad_.Y.on_press && move_ && ready_ && !default_) {
+    const bool enable = gamepad_.R1.pressed;
+    if (enable != lateral_enabled_) {
+      lateral_enabled_ = enable;
+      std::cout << "\r\33[KLateral velocity: " << (enable ? "on" : "off")
+                << std::endl;
     }
   }
 }
