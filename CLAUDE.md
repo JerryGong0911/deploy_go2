@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-This is a reinforcement learning deployment system for the Unitree Go2 quadruped robot. This is the **C++** branch: the implementation lives at the repository root, split into `inference/` (controller + ONNX inference), `perception/` (depth image processing + the RealSense publisher) and `debug/` (Foxglove bridge). The top-level `CMakeLists.txt` holds the shared settings / dependencies and adds one `CMakeLists.txt` per directory; prebuilt packages from `library/thirdparty` are found by `cmake/onnxruntime.cmake` / `cmake/foxglove.cmake` (architecture from `cmake/thirdparty.cmake`) where they are used. All executables are written to `build/`. (The Python implementation lives on the `python` branch.)
+This is a reinforcement learning deployment system for the Unitree Go2 quadruped robot. This is the **C++** branch: the implementation lives at the repository root, split into `inference/` (controller + ONNX inference), `perception/` (depth image processing + the RealSense publisher) and `debug/` (Foxglove bridge); each has its own `config/` with the YAML of its executable (self-contained; values shared between them must be kept equal by hand). The top-level `CMakeLists.txt` holds the shared settings / dependencies and adds one `CMakeLists.txt` per directory; prebuilt packages from `library/thirdparty` are found by `cmake/onnxruntime.cmake` / `cmake/foxglove.cmake` (architecture from `cmake/thirdparty.cmake`) where they are used. All executables are written to `build/`. (The Python implementation lives on the `python` branch.)
 
 It loads ONNX RL policies (encoder + policy models) and runs CPU inference with ONNX Runtime to control the robot's 12 joint motors.
 
@@ -17,27 +17,29 @@ cmake ..
 make -j$(nproc)
 ```
 
-The C++ binary will be at `build/go2_deploy_cpp`. Run it from `build/`: config and model paths are relative to that directory (`../config/go2.yaml`, `../inference/model/`).
+The C++ binary will be at `build/go2_deploy_cpp`. Run it from `build/`: config and model paths are relative to that directory (`../inference/config/go2.yaml`, `../inference/model/`).
 
 With `depth.enable: true`, the depth input arrives already processed on `depth.topic`; the image is processed where it is produced:
-- Real robot: `build/go2_depth_pub_real` (built if librealsense2 is installed), started alongside `go2_deploy_cpp` from `build/`; waits for the camera and reconnects after unplugging
-- Simulation: unitree_mujoco (`simulate_python/depth_publisher.py`, enabled by `DEPTH_PUBLISH` in its `config.py`) processes its own depth render and publishes it. It is configured independently (`DEPTH_TOPIC`, `DEPTH_OUT_HEIGHT/WIDTH`, `DEPTH_HFOV`, `DEPTH_NEAR/FAR_CLIP`, `DEPTH_BLUR_SIGMA` in its `config.py`; render size `DEPTH_WIDTH/HEIGHT` 640x480 and the camera `fovy` in `go2.xml`), which must match `depth.topic/height/width/hfov/near_clip/far_clip/blur_sigma` here; its numpy `DepthProcessor` must stay bit-identical to the sim path of `perception/DepthProcessor` (same float32 op order) -- change both together
+- Real robot: `build/go2_depth_pub_real` (built if librealsense2 is installed), started alongside `go2_deploy_cpp` from `build/`, configured by `perception/config/depth_config.yaml`; waits for the camera and reconnects after unplugging
+- Simulation: unitree_mujoco (`simulate_python/depth_publisher.py`, enabled by `DEPTH_PUBLISH` in its `config.py`) processes its own depth render and publishes it. It is configured independently (`DEPTH_TOPIC`, `DEPTH_OUT_HEIGHT/WIDTH`, `DEPTH_HFOV`, `DEPTH_NEAR/FAR_CLIP`, `DEPTH_BLUR_SIGMA` in its `config.py`; render size `DEPTH_WIDTH/HEIGHT` 640x480 and the camera `fovy` in `go2.xml`), which must match `depth.topic/height/width/hfov/near_clip/far_clip/blur_sigma` in `perception/config/depth_config.yaml` (and `depth.topic/height/width` in `inference/config/go2.yaml`); its numpy `DepthProcessor` must stay bit-identical to the sim path of `perception/DepthProcessor` (same float32 op order) -- change both together
 
-Debugging: `build/go2_foxglove_bridge [config]` (built like `go2_depth_pub_real`: when the Foxglove SDK package is found, else skipped; `-DBUILD_DEBUG_TOOLS=OFF` turns it off; default config `../config/foxglove_config.yaml`) forwards DDS topics to Foxglove (app: Open connection -> Foxglove WebSocket -> `ws://<host>:8765`) and / or records MCAP. Subscribe only, so it can run next to `go2_deploy_cpp` on the robot or on a machine wired to it.
+Debugging: `build/go2_foxglove_bridge [config]` (built like `go2_depth_pub_real`: when the Foxglove SDK package is found, else skipped; `-DBUILD_DEBUG_TOOLS=OFF` turns it off; default config `../debug/config/foxglove_config.yaml`) forwards DDS topics to Foxglove (app: Open connection -> Foxglove WebSocket -> `ws://<host>:8765`) and / or records MCAP. Subscribe only, so it can run next to `go2_deploy_cpp` on the robot or on a machine wired to it.
 
 ### Configuration
-Edit `config/go2.yaml` to modify:
+Edit `inference/config/go2.yaml` (`go2_deploy_cpp`) to modify:
 - Deployment target: `real_robot` (true: real Go2, DDS domain 0 on `network_interface`; false: unitree_mujoco, DDS domain `sim_domain_id` on `lo`)
 - Model paths (`policy_path`, `encoder_path`)
 - Motor indices (`leg_joint2motor_idx`)
 - PID gains (`kps`, `kds`)
 - Default joint angles (`default_angles`)
 - Observation/action scaling factors
-- `depth`: depth input (enable, topic, which network takes it, shared preprocessing) with `depth.real` settings for the RealSense publisher (hole fill / denoise, camera: 640x480, 4:3); simulation depth settings live in unitree_mujoco. Real robot waits for the first frame; simulation feeds zeros until one arrives
+- `depth`: depth input (enable, topic, which network takes it, update interval, timeout, zero input, size). Real robot waits for the first frame; simulation feeds zeros until one arrives
 - `safety`: watchdog timeouts (`state_timeout`: LowState age, `cmd_timeout`: control-loop command age) that switch to damping latched like R2 (recover with L2, then L1+A), and `exit_damp_time` of damping on Ctrl+C / SIGTERM
 - `obs_history_len`: observation frames stacked as encoder input (5 for the MLP encoder, typically 1 for a GRU encoder); checked against the encoder input size at startup
 
-Edit `config/foxglove_config.yaml` for `go2_foxglove_bridge` (keys mirror unitree_mujoco's `visualize_debug/config.py` `FOXGLOVE_*`): its own `real_robot` / `network_interface` / `sim_domain_id` (set independently of `go2.yaml`, the bridge may run on another machine), the DDS topic names, `host` / `port` (default `127.0.0.1:8765`; this bridge serves the simulation too, so unitree_mujoco's own bridge, `USE_FOXGLOVE`, stays off: it would take the same port), `state_hz`, `mcap_path` ("" = off, strftime), `lowcmd` / `lowcmd_hz`, `joystick`, `depth_processed` / `depth_frame_id` / `depth_hfov`
+Edit `perception/config/depth_config.yaml` for `go2_depth_pub_real` (its own `real_robot` / `network_interface` / `sim_domain_id`, same selection as `go2.yaml`, so it can be tested on its own): `depth` with the shared preprocessing (topic, size, hfov, clip, blur; must match training, unitree_mujoco's `DEPTH_*` and `go2.yaml` `depth.topic/height/width`) plus `depth.real` (`rs_filters`: librealsense disparity / spatial / temporal / hole filling on the full image before sampling, realsense-ros order; camera: 640x480, 4:3); simulation depth settings live in unitree_mujoco
+
+Edit `debug/config/foxglove_config.yaml` for `go2_foxglove_bridge` (keys mirror unitree_mujoco's `visualize_debug/config.py` `FOXGLOVE_*`): its own `real_robot` / `network_interface` / `sim_domain_id` (set independently of `go2.yaml`, the bridge may run on another machine), the DDS topic names, `host` / `port` (default `127.0.0.1:8765`; this bridge serves the simulation too, so unitree_mujoco's own bridge, `USE_FOXGLOVE`, stays off: it would take the same port), `state_hz`, `mcap_path` ("" = off, strftime), `lowcmd` / `lowcmd_hz`, `joystick`, `depth_processed` / `depth_frame_id` / `depth_hfov`
 
 ## Architecture
 
@@ -51,18 +53,19 @@ Edit `config/foxglove_config.yaml` for `go2_foxglove_bridge` (keys mirror unitre
 - `Model` class: ONNX Runtime model loading/inference, single-threaded CPU (`model.cpp`). Signature is M data inputs + S state inputs -> 1 + S outputs (S = #outputs - 1), e.g. MLP `(obs)->(out)`, GRU `(obs, h_in)->(out, h_out)`, depth+GRU `(obs, depth, h_in)->(out, h_out)`; states are kept inside `Model`, zero-initialised, and reset with `ResetStates()`
 
 ### Perception (`perception/{src,inc,tools}`) -> `go2_perception` + `go2_depth_pub_real`
-- `DepthProcessor` (`depth_processor.cpp`): depth image -> network input: nearest-neighbour sample at the training camera rays (only sampled pixels are scaled to meters; the real publisher passes raw Z16 + the librealsense depth units) -> [filter] -> clip -> normalize -> 3x3 Gaussian blur (`depth.blur_sigma`, reflect-101, as training's `gaussian_blur3x3`). The training camera (`learn/legged_gym` warp camera, `cfg.sensor`) is a pinhole with square pixels and horizontal FOV `depth.hfov`; with the source intrinsics (`SetCamera`, from librealsense on the robot) each output pixel takes the source pixel nearest to its ray, so FOV and principal point match training (the source FOV must cover it, else error). `depth_scale` comes from `depth.real`; hfov/clip/size/blur must match training
-- `DepthFilter` (`depth_filter.cpp`): real robot only, RealSense cleanup on the sampled image (hole fill, median, optional temporal EMA)
+- `DepthProcessor` (`depth_processor.cpp`): depth image -> network input: nearest-neighbour sample at the training camera rays (only sampled pixels are scaled to meters; the real publisher passes raw Z16 + the librealsense depth units) -> clip (invalid pixels = 0 -> near_clip) -> normalize -> 3x3 Gaussian blur (`depth.blur_sigma`, reflect-101, as training's `gaussian_blur3x3`). The training camera (`learn/legged_gym` warp camera, `cfg.sensor`) is a pinhole with square pixels and horizontal FOV `depth.hfov`; with the source intrinsics (`SetCamera`, from librealsense on the robot) each output pixel takes the source pixel nearest to its ray, so FOV and principal point match training (the source FOV must cover it, else error). `depth_scale` comes from `depth.real`; hfov/clip/size/blur (`perception/config/depth_config.yaml`) must match training
 - `depth_publisher.cpp` (`depth_pub::Publisher`): process + publish, reports rate / processing time / capture -> publish latency every 5 s; message is `unitree_go::msg::dds_::HeightMap_` used as a 2D float grid (`depth.width` x `depth.height`, normalized [0, 1], `frame_id` = `sim` | `real`)
-- `tools/depth_pub_real.cpp`: RealSense publisher main; stamp = frame capture time on the host clock (librealsense global / system time domain)
+- `tools/depth_pub_real.cpp`: RealSense publisher main: full-image librealsense filters, then `PublishZ16` (sampling); stamp = frame capture time on the host clock (librealsense global / system time domain); the 5 s report adds the full-image filter time
+- `tools/rs_filter_chain.cpp` (`RsFilterChain`, `depth.real.rs_filters`, only in `go2_depth_pub_real`, so `go2_perception` does not link librealsense): librealsense filters with default options on the full camera image before sampling, in realsense-ros order (`setupFilters`, decimation off), each stage optional: [depth -> disparity] -> spatial -> temporal -> hole filling -> [disparity -> depth] (in the disparity domain hole filling `farthest` takes the largest disparity = nearest depth, as in realsense-ros); no decimation, so the intrinsics stay valid; rebuilt on every camera start (temporal history)
 
 ### Debug (`debug/{src,inc}`) -> `go2_foxglove_bridge`
-- `foxglove_bridge.cpp` (`foxglove_bridge::Bridge`): unitree_sdk2 subscribers -> Foxglove channels on the default context (WebSocket server, optional MCAP writer); creates no DDS publisher. Mirrors unitree_mujoco's bridge so one Foxglove layout fits both: `/motors` (per joint name FR_hip ... RL_calf = motor slots 0..11: q, dq, tau_est, temp, plus the latest rt/lowcmd targets q_des, dq_des, kp, kd, tau_ff, q_err), `/lowcmd` (`motor_cmd[12]`), `/imu` (quat wxyz, rpy roll/pitch/yaw, gyro, acc) and `/depth/processed` (32FC1, frame `depth_front_optical`) use the simulator's names and layout, plus `/depth/processed/camera_info` (training camera intrinsics from `depth_hfov`: f = W / 2 / tan(hfov / 2), principal point (W / 2, H / 2), same stamp / frame as the image, so the 3D panel draws the view frustum; `depth_hfov` must match `go2.yaml` `depth.hfov`); robot only: `/lowstate` (tick, foot_force, power), `/joystick` (sticks, named buttons as `inference/inc/joystick.hpp`), `/bridge_stats` (DDS rates, lowcmd / depth age). JSON channels carry a JSON schema. lowstate-derived topics and /joystick are limited to `state_hz`; the main loop publishes `/bridge_stats` at `state_hz` and prints the DDS rates every `report_interval`
+- `foxglove_bridge.cpp` (`foxglove_bridge::Bridge`): unitree_sdk2 subscribers -> Foxglove channels on the default context (WebSocket server, optional MCAP writer); creates no DDS publisher. Mirrors unitree_mujoco's bridge so one Foxglove layout fits both: `/motors` (per joint name FR_hip ... RL_calf = motor slots 0..11: q, dq, tau_est, temp, plus the latest rt/lowcmd targets q_des, dq_des, kp, kd, tau_ff, q_err), `/lowcmd` (`motor_cmd[12]`), `/imu` (quat wxyz, rpy roll/pitch/yaw, gyro, acc) and `/depth/processed` (32FC1, frame `depth_front_optical`) use the simulator's names and layout, plus `/depth/processed/camera_info` (training camera intrinsics from `depth_hfov`: f = W / 2 / tan(hfov / 2), principal point (W / 2, H / 2), same stamp / frame as the image, so the 3D panel draws the view frustum; `depth_hfov` must match `depth_config.yaml` `depth.hfov`); robot only: `/lowstate` (tick, foot_force, power), `/joystick` (sticks, named buttons as `inference/inc/joystick.hpp`), `/bridge_stats` (DDS rates, lowcmd / depth age). JSON channels carry a JSON schema. lowstate-derived topics and /joystick are limited to `state_hz`; the main loop publishes `/bridge_stats` at `state_hz` and prints the DDS rates every `report_interval`
 - `json_writer.hpp`: minimal JSON builder (JSON channels and their schemas)
 
 ### Components
-- `config/go2.yaml`: Robot and policy configuration
-- `config/foxglove_config.yaml`: `go2_foxglove_bridge` configuration
+- `inference/config/go2.yaml`: Robot and policy configuration (`go2_deploy_cpp`)
+- `perception/config/depth_config.yaml`: `go2_depth_pub_real` configuration
+- `debug/config/foxglove_config.yaml`: `go2_foxglove_bridge` configuration
 - `inference/model/`: ONNX policy (`policy.onnx`) and encoder (`encoder.onnx`) models, exported from the TorchScript `.pt` files
 
 ### Robot Control Flow
@@ -76,7 +79,7 @@ Edit `config/foxglove_config.yaml` for `go2_foxglove_bridge` (keys mirror unitre
 ## Key Files
 - `inference/src/controller.cpp`: `Controller::LowCtrlHandler()` / `Forward()` control step
 - `inference/src/policy_runner.cpp`: observation layout and network inputs
-- `config/go2.yaml`: All tunable parameters
+- `inference/config/go2.yaml`: All tunable controller / policy parameters
 
 ## Dependencies
 - CMake >= 3.17 (the Foxglove package config needs it; Ubuntu 20.04 ships 3.16)
