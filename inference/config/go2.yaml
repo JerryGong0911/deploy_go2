@@ -10,9 +10,8 @@ sim_domain_id: 1            # must match domain_id in unitree_mujoco config
 policy_path: "../inference/model/policy.onnx"
 encoder_path: "../inference/model/encoder.onnx"
 
-lowcmd_topic: "rt/lowcmd"
-lowstate_topic: "rt/lowstate"
-
+# Per leg joint in policy order (the number of joints = number of actions;
+# observation = gyro 3 + gravity 3 + q, dq, last action per joint).
 leg_joint2motor_idx: [3, 4, 5, 0, 1, 2, 9, 10, 11, 6, 7, 8]
 
 kps: [20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20, 20]
@@ -25,19 +24,17 @@ dof_pos_scale: 1.0
 dof_vel_scale: 0.05
 action_scale: 0.25
 cmd_scale: [2.0, 2.0, 0.25]
-num_actions: 12
-num_obs: 42
 # Observation frames stacked as encoder input: 5 for the MLP encoder;
 # set to 1 for a recurrent (GRU) encoder that keeps history in its state.
 obs_history_len: 5
 
-max_cmd: [2., 1., 3.]
+# Stick full scale -> velocity command [vx m/s, vy m/s, wz rad/s].
+max_cmd: [1., 1., 3.]
 # Heading closed loop (legged_gym commands.heading_command). Right stick x
 # always commands the yaw rate (up to max_cmd[2]). When true, releasing the
 # stick holds the heading at release: yaw rate = wrap_to_pi(target - yaw).
 heading_command: false
 print_cmd: true             # print the velocity command (m/s, rad/s) at 5 Hz
-max_cmd_slope: [1., 1., 3.]
 
 # Safety watchdog (go2_deploy_cpp). A timeout switches to damping and latches
 # it like R2: recover with L2 (stand up), then L1+A (policy).

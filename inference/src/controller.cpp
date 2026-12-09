@@ -50,7 +50,7 @@ Controller::Controller(const std::string& config_path) {
 
   // --- Config -------------------------------------------------------------
   real_robot_ = yaml_node["real_robot"].as<bool>();
-  max_cmd_ = yaml_node["max_cmd_slope"].as<std::vector<float>>();
+  max_cmd_ = yaml_node["max_cmd"].as<std::vector<float>>();
   heading_mode_ = yaml_node["heading_command"].as<bool>(false);
   print_cmd_ = yaml_node["print_cmd"].as<bool>(false);
   std::cout << "Heading command: " << (heading_mode_ ? "on" : "off")

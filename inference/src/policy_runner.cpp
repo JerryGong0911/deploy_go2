@@ -14,8 +14,9 @@ void PolicyRunner::Init(const YAML::Node& node, DepthTarget depth_target,
   ang_vel_scale_ = node["ang_vel_scale"].as<float>();
   dof_pos_scale_ = node["dof_pos_scale"].as<float>();
   dof_vel_scale_ = node["dof_vel_scale"].as<float>();
-  num_actions_ = node["num_actions"].as<int>();
-  num_obs_ = node["num_obs"].as<int>();
+  // One action per leg joint; observation layout as in ComputeObs.
+  num_actions_ = (int)default_angles_.size();
+  num_obs_ = 6 + 3 * num_actions_;
   // Frames of observation history fed to the encoder. MLP encoders use a
   // stacked window (5); a recurrent (GRU) encoder usually takes 1 frame and
   // carries the past in its hidden state.
@@ -58,7 +59,7 @@ void PolicyRunner::CheckModelInputs(size_t depth_size) const {
     throw std::runtime_error(
         "encoder input size " + std::to_string(encoder_.InputSize(0)) +
         " != obs_history_len (" + std::to_string(history_len_) +
-        ") * num_obs (" + std::to_string(num_obs_) + ")");
+        ") * observation size (" + std::to_string(num_obs_) + ")");
 
   if (depth_target_ != DepthTarget::kNone) {
     const Model& m =

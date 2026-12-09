@@ -1,5 +1,6 @@
 #include "leg_cmd.hpp"
 #include <yaml-cpp/yaml.h>
+#include <stdexcept>
 
 namespace {
 // Unitree "no position / velocity target" values.
@@ -19,6 +20,12 @@ void LegCmd::Init(const YAML::Node& node) {
   kps_ = node["kps"].as<std::vector<float>>();
   kds_ = node["kds"].as<std::vector<float>>();
   action_scale_ = node["action_scale"].as<float>();
+  const size_t n = motor_idx_.size();
+  if (n == 0 || default_angles_.size() != n || kps_.size() != n ||
+      kds_.size() != n)
+    throw std::runtime_error(
+        "leg_joint2motor_idx, default_angles, kps and kds must have the same "
+        "(non-zero) length");
   interp_start_.assign(motor_idx_.size(), 0.0f);
 }
 
