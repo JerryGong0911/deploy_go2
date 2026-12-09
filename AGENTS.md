@@ -4,7 +4,7 @@
 This repository deploys RL locomotion policies for Unitree Go2 with a C++ implementation (the Python implementation lives on the `python` branch).
 
 - `inference/{src,inc}`: controller + ONNX inference, producing `go2_deploy_cpp`.
-- `perception/{src,inc,tools}`: depth processing and the RealSense publisher `go2_depth_pub_real` (librealsense filters on the full image in `tools/rs_filter_chain.cpp`, then sampling at the training rays); in simulation unitree_mujoco publishes the processed depth itself (numpy copy of the sim path, keep in sync). `go2_deploy_cpp` only receives the processed input.
+- `perception/{src,inc,tools}`: depth processing and the RealSense publisher `go2_depth_pub_real` (librealsense filters on the full image in `tools/rs_filter_chain.cpp`, then crop to the training FOV + `cv::resize` INTER_NEAREST); in simulation unitree_mujoco publishes the processed depth itself (numpy copy of the sim path, keep in sync). `go2_deploy_cpp` only receives the processed input.
 - `debug/{src,inc}`: Foxglove bridge `go2_foxglove_bridge` (DDS -> Foxglove WebSocket / MCAP, subscribe only), built when the Foxglove SDK package is found (like `go2_depth_pub_real` with librealsense2); `-DBUILD_DEBUG_TOOLS=OFF` turns it off.
 - `CMakeLists.txt`: top-level build (shared settings and dependencies), with one `CMakeLists.txt` per directory (`inference/`, `perception/`, `debug/`) and the prebuilt package lookups in `cmake/` (`onnxruntime.cmake`, `foxglove.cmake`, `thirdparty.cmake`). All executables are written to `build/`.
 - `inference/config/go2.yaml`: `go2_deploy_cpp` runtime configuration (model paths, gains, scaling, depth input).
