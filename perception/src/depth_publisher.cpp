@@ -45,7 +45,7 @@ Publisher::Publisher(const YAML::Node& depth, bool real) {
 
   const auto& p = proc_.params();
   std::cout << "Depth processing (" << (real ? "real" : "sim") << "): scale "
-            << p.depth_scale << ", nearest sampling to training FOV "
+            << p.depth_scale << ", crop + INTER_NEAREST resize to training FOV "
             << p.hfov_deg << " x " << proc_.VfovDeg() << " deg, clip ["
             << p.near_clip << ", " << p.far_clip << "] m, blur "
             << (p.blur_sigma > 0.0f
@@ -70,12 +70,14 @@ void Publisher::SetCamera(const CameraIntrinsics& cam) {
   std::string err;
   if (!proc_.SetCamera(cam, &err))
     throw std::runtime_error("depth: " + err);
-  const auto& c = proc_.sample_cols();
-  const auto& r = proc_.sample_rows();
+  const auto& c = proc_.crop();
+  const auto& p = proc_.params();
   std::cout << "Depth source " << cam.width << "x" << cam.height << " (fx "
             << cam.fx << ", fy " << cam.fy << ", pp " << cam.ppx << ", "
-            << cam.ppy << "): sampling cols " << c.front() << ".." << c.back()
-            << ", rows " << r.front() << ".." << r.back() << std::endl;
+            << cam.ppy << "): crop x " << c.x << ".." << c.x + c.width - 1
+            << ", y " << c.y << ".." << c.y + c.height - 1 << " (" << c.width
+            << "x" << c.height << ") -> INTER_NEAREST " << p.out_width << "x"
+            << p.out_height << std::endl;
 }
 
 bool Publisher::Publish(const float* meters, int width, int height,

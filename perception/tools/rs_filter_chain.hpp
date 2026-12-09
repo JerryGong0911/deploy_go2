@@ -11,7 +11,7 @@ class Node;
 }
 
 // librealsense post-processing on the full camera image, before
-// DepthProcessor samples it at the training rays (go2_depth_pub_real only;
+// DepthProcessor crops / resizes it (go2_depth_pub_real only;
 // the "depth.real.rs_filters" block of depth_config.yaml). Same order as
 // realsense-ros (BaseRealSenseNode::setupFilters, decimation off), each stage
 // optional, librealsense default options:

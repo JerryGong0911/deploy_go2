@@ -20,14 +20,16 @@ sim_domain_id: 1            # must match domain_id in unitree_mujoco config
 # row-major normalized depth, frame_id = "real".
 # Pipeline (perception/DepthProcessor, numpy copy in unitree_mujoco):
 #   [real only: librealsense filters on the full camera image, see
-#   depth.real.rs_filters] -> *depth_scale -> nearest-neighbour sample at the
-#   training camera rays (pinhole, square pixels, horizontal FOV hfov; uses
-#   the source camera intrinsics, so FOV and principal point match training)
-#   -> clip -> normalize -> 3x3 blur
+#   depth.real.rs_filters] -> crop the training camera FOV (pinhole, square
+#   pixels, horizontal FOV hfov; from the source camera intrinsics, so FOV
+#   and principal point match training) -> cv::resize INTER_NEAREST ->
+#   *depth_scale -> clip -> normalize -> 3x3 blur
 #   out = (clip(d, near, far) - near) / (far - near), in [0, 1]
 # Pixels <= 0 / NaN / inf (no sensor return) still invalid after the
 # librealsense filters become 0 and are clipped like any reading -> near_clip
-# (0 after normalizing). depth_scale / filters are in depth.real.
+# (0 after normalizing).
+# Every step is an OpenCV call (unitree_mujoco makes the same cv2 calls).
+# depth_scale / filters are in depth.real.
 depth:
   topic: "rt/depth_image"
   near_clip: 0.15         # m
@@ -47,9 +49,9 @@ depth:
     depth_scale: 1.0      # extra factor on Z16 * camera depth units (m), keep 1
 
     # librealsense post-processing on the full camera image (camera.width x
-    # camera.height), before sampling; librealsense default options. Same
-    # order as realsense-ros (decimation off: the sampling below does the
-    # downsampling):
+    # camera.height), before cropping / resizing; librealsense default
+    # options. Same order as realsense-ros (decimation off: the resize does
+    # the downsampling):
     #   [depth -> disparity] -> spatial -> temporal -> hole filling
     #   -> [disparity -> depth]
     rs_filters:

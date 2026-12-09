@@ -1,7 +1,7 @@
 // Real-robot depth publisher (go2_depth_pub_real): RealSense Z16
 // -> librealsense filters on the full image (depth.real.rs_filters, see
-// rs_filter_chain.hpp) -> DepthProcessor (sampling at the training rays,
-// training preprocessing) -> DDS.
+// rs_filter_chain.hpp) -> DepthProcessor (crop + cv::resize to the training
+// FOV, training preprocessing) -> DDS.
 //
 // Runs as its own process so camera I/O (USB stalls, driver hiccups, camera
 // restarts) and the per-pixel filtering never touch the controller's 50 Hz
@@ -133,7 +133,7 @@ int main() {
           }
           const double stamp = CaptureTimeSec(raw);
 
-          // Full-resolution filtering first, then sampling.
+          // Full-resolution filtering first, then crop + resize.
           const auto t0 = std::chrono::steady_clock::now();
           const rs2::depth_frame f = filters.Process(raw);
           const double filter_ms = std::chrono::duration<double, std::milli>(
@@ -143,7 +143,7 @@ int main() {
           const auto* z = static_cast<const uint16_t*>(f.get_data());
 
           // Z16 straight in: only the sampled pixels are converted to
-          // meters (* scale). 0 = no return; DepthProcessor fills / clips it.
+          // meters (* scale). 0 = no return; DepthProcessor clips it to near_clip.
           publisher.PublishZ16(z, f.get_width(), f.get_height(), stride, scale,
                                stamp, filters.empty() ? -1.0 : filter_ms);
         }

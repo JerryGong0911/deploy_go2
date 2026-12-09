@@ -3,6 +3,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <opencv2/core.hpp>
 #include <string>
 #include <vector>
 
@@ -27,22 +28,21 @@ struct CameraIntrinsics {
 // pixels: f = (out_width / 2) / tan(hfov / 2), and the ray of output pixel
 // (x, y) points along ((x - out_width / 2) / f, (y - out_height / 2) / f).
 // Pipeline:
-//   1. sample:     nearest neighbour (like cv2.INTER_NEAREST, no
-//                  interpolation): each output pixel takes the source pixel
-//                  closest to where its training ray hits the source image,
-//                  using the source intrinsics. So the FOV and the principal
-//                  point match training; the source must cover hfov / vfov.
-//                  Only the sampled pixels are converted: raw value
-//                  (* units for Z16) * depth_scale -> meters; invalid (<= 0,
-//                  NaN, inf: no sensor return) becomes 0.
-//   2. clip:       to [near_clip, far_clip]; invalid (0) like any reading,
-//                  so -> near_clip (0 after normalizing; realsense-ros keeps
-//                  no-return pixels at 0 too)
-//   3. normalize:  (d - near_clip) / (far_clip - near_clip), in [0, 1]
-//   4. blur:       3x3 Gaussian (blur_sigma, 0 = off) on the normalized
-//                  image, BORDER_REFLECT_101, like training's
-//                  gaussian_blur3x3 / cv2.GaussianBlur(img, (3, 3), sigma);
-//                  separable, horizontal then vertical pass
+//   1. resize:     crop the training FOV out of the source image, then
+//                  cv::resize INTER_NEAREST to out_width x out_height. The
+//                  crop comes from the source intrinsics (see SetCamera), so
+//                  the FOV and the principal point match training; the
+//                  source must cover hfov / vfov. Then raw value (* units
+//                  for Z16, convertTo) * depth_scale -> meters; invalid
+//                  (no sensor return: <= 0, NaN, +-inf) becomes 0
+//                  (cv::patchNaNs, cv::compare + setTo)
+//   2. clip:       cv::max / cv::min to [near_clip, far_clip] (invalid and
+//                  readings closer than near_clip -> near_clip)
+//   3. normalize:  cv::subtract near_clip, cv::divide (far_clip -
+//                  near_clip), in [0, 1] (far_clip -> exactly 1)
+//   4. blur:       cv::GaussianBlur 3x3 (blur_sigma, 0 = off) on the
+//                  normalized image, BORDER_REFLECT_101, like training's
+//                  gaussian_blur3x3 / cv2.GaussianBlur(img, (3, 3), sigma)
 // Output is row-major, out_height * out_width floats.
 //
 // No image cleanup here: on the real robot the full camera image is filtered
@@ -50,7 +50,8 @@ struct CameraIntrinsics {
 // depth_scale comes from depth.real (or depth.sim, unused:
 // simulation processes in unitree_mujoco), the rest from the shared depth
 // block. unitree_mujoco's depth_publisher.py implements the same pipeline in
-// numpy (sim path, configured in its config.py); keep the two in sync.
+// Python with the same cv2 calls (sim path, configured in its config.py);
+// keep the two in sync.
 class DepthProcessor {
  public:
   struct Params {
@@ -70,14 +71,23 @@ class DepthProcessor {
   // Training camera vertical FOV (deg), from hfov and the output aspect.
   float VfovDeg() const;
 
-  // Sets the source camera and precomputes the sampling. Returns false (and
-  // sets *error) if the training FOV does not fit in the source image.
+  // Source rectangle resized to the network input: x, y = top-left pixel.
+  struct Crop {
+    int x = 0, y = 0, width = 0, height = 0;
+  };
+
+  // Sets the source camera and computes the crop. Per axis (n output
+  // pixels, training focal f, source focal f_src, principal point pp):
+  //   start = round(pp - f_src * (n / 2) / f)   (where the training ray of
+  //            output pixel 0 hits the source)
+  //   size  = round(n * f_src / f)              (n output pixels of source)
+  // INTER_NEAREST then takes source pixel start + floor(i * size / n) for
+  // output pixel i, i.e. the source pixel at the training ray of i (within
+  // rounding). Returns false (and sets *error) if the crop does not fit in
+  // the source image.
   bool SetCamera(const CameraIntrinsics& cam, std::string* error);
   const CameraIntrinsics& camera() const { return cam_; }
-  // Source columns / rows sampled for each output column / row (valid after
-  // SetCamera).
-  const std::vector<int>& sample_cols() const { return cols_; }
-  const std::vector<int>& sample_rows() const { return rows_; }
+  const Crop& crop() const { return crop_; }  // valid after SetCamera
 
   // data: width x height, must match SetCamera. Returns false (and sets
   // *error) otherwise. Not thread-safe (scratch buffers).
@@ -86,21 +96,24 @@ class DepthProcessor {
   // Raw Z16 (e.g. RealSense): width x height pixels, stride pixels per row,
   // units = meters per raw unit (librealsense depth scale). Same result as
   // converting the whole image to meters (raw * units) and calling the float
-  // overload, but only the sampled pixels are read.
+  // overload, but only the resized pixels are converted.
   bool Process(const uint16_t* raw, int width, int height, int stride,
                float units, std::vector<float>* out, std::string* error);
 
  private:
   bool CheckInput(int width, int height, std::string* error) const;
-  // Steps 2-4 on img_ (sampled, meters, 0 = invalid) -> out.
+  cv::Rect CropRect() const;
+  // Step 1 tail (depth_scale, invalid -> 0) and steps 2-4 on img_
+  // (resized, meters) -> out.
   void Finish(std::vector<float>* out);
 
   Params p_;
   CameraIntrinsics cam_;
-  std::vector<int> cols_, rows_;  // source index per output column / row
-  float blur_k_[3] = {0.0f, 1.0f, 0.0f};  // 3x3 Gaussian, separable taps
-  std::vector<float> img_;                // sampled, meters, 0 = invalid
-  std::vector<float> tmp_;                // blur: horizontal pass
+  Crop crop_;           // width 0 = camera not set
+  float range_ = 1.0f;  // far_clip - near_clip
+  cv::Mat raw_;         // resized Z16 (Z16 overload)
+  cv::Mat img_;         // resized, meters
+  cv::Mat invalid_;     // step 1 tail: 255 = +inf
 };
 
 #endif  // PERCEPTION_INC_DEPTH_PROCESSOR_HPP_
