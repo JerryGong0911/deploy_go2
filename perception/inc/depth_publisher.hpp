@@ -25,22 +25,23 @@ class Node;
 namespace depth_pub {
 
 // Relative to build/, where the binaries are run from.
-constexpr const char* kConfigPath = "../inference/config/go2.yaml";
+constexpr const char* kConfigPath = "../perception/config/depth_config.yaml";
 
 // Set by SIGINT / SIGTERM after InstallSignalHandlers().
 extern volatile sig_atomic_t stop_signal;
 void InstallSignalHandlers();
 
-// DDS domain / interface from go2.yaml, same selection as go2_deploy_cpp:
-// real_robot -> domain 0 on network_interface, else sim_domain_id on lo.
+// DDS domain / interface from depth_config.yaml, same selection as
+// go2_deploy_cpp: real_robot -> domain 0 on network_interface, else
+// sim_domain_id on lo.
 void InitDds(const YAML::Node& config);
 
 double WallTimeSec();
 
 class Publisher {
  public:
-  // real: use depth.real processing (with filters). go2.yaml has no depth.sim
-  // block any more (sim depth is processed in unitree_mujoco), so real=false
+  // real: use depth.real processing. depth_config.yaml has no
+  // depth.sim block (sim depth is processed in unitree_mujoco), so real=false
   // only works with a config that adds one.
   Publisher(const YAML::Node& depth, bool real);
 
@@ -53,12 +54,12 @@ class Publisher {
   // frame was dropped.
   bool Publish(const float* meters, int width, int height, double stamp);
   // Same for a raw Z16 image (stride pixels per row, units = meters per raw
-  // unit); only the sampled pixels are converted.
+  // unit); only the sampled pixels are converted. filter_ms: time the caller
+  // spent filtering the full image beforehand (reported with the processing
+  // time), < 0 = none.
   bool PublishZ16(const uint16_t* raw, int width, int height, int stride,
-                  float units, double stamp);
+                  float units, double stamp, double filter_ms = -1.0);
 
-  // Call when the image stream restarts (drops temporal filter history).
-  void Reset() { proc_.Reset(); }
   const DepthProcessor& processor() const { return proc_; }
   const std::string& topic() const { return topic_; }
 
@@ -85,6 +86,7 @@ class Publisher {
   unitree_go::msg::dds_::HeightMap_ msg_;
   std::vector<float> out_;
   size_t frames_ = 0;
+  Stat filter_ms_;   // caller's full-image filtering per frame (PublishZ16)
   Stat process_ms_;  // DepthProcessor time per frame
   Stat latency_ms_;  // stamp (capture) -> publish, wall clock
   std::chrono::steady_clock::time_point report_, err_warn_;

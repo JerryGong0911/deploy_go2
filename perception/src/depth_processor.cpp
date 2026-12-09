@@ -45,8 +45,7 @@ double Fov(double half_extent, double f) {
 
 }  // namespace
 
-void DepthProcessor::Init(const Params& params,
-                          std::unique_ptr<DepthFilter> filter) {
+void DepthProcessor::Init(const Params& params) {
   if (params.out_width <= 0 || params.out_height <= 0)
     throw std::runtime_error("depth: out_width / out_height must be > 0");
   if (!(params.far_clip > params.near_clip))
@@ -65,7 +64,6 @@ void DepthProcessor::Init(const Params& params,
     blur_k_[0] = blur_k_[2] = (float)(e / sum);
     blur_k_[1] = (float)(1.0 / sum);
   }
-  filter_ = std::move(filter);
   cam_ = CameraIntrinsics();
   cols_.clear();
   rows_.clear();
@@ -80,6 +78,19 @@ void DepthProcessor::Init(const YAML::Node& depth, bool real_robot) {
   if (!src)
     throw std::runtime_error(std::string("no 'depth.") + source +
                              "' block in config");
+  // The sampled-image cleanup (DepthFilter) was removed: the full image is
+  // filtered by librealsense before sampling (depth.real.rs_filters).
+  for (const char* key : {"hole_fill", "hole_fill_iters", "median_kernel",
+                          "temporal_alpha", "temporal_delta"}) {
+    if (src[key])
+      throw std::runtime_error(
+          std::string("depth.") + source + "." + key +
+          " was removed: use depth.real.rs_filters (full image)");
+  }
+  if (src["invalid_to_far"])
+    throw std::runtime_error(std::string("depth.") + source +
+                             ".invalid_to_far was removed: invalid pixels "
+                             "(0) are clipped like any reading -> near_clip");
   // The FOV now comes from depth.hfov and the camera intrinsics.
   if (depth["crop"] || src["crop"])
     throw std::runtime_error(
@@ -95,12 +106,7 @@ void DepthProcessor::Init(const YAML::Node& depth, bool real_robot) {
   p.out_width = depth["width"].as<int>();
   p.out_height = depth["height"].as<int>();
 
-  std::unique_ptr<DepthFilter> filter;
-  if (real_robot) {
-    filter = std::make_unique<DepthFilter>();
-    filter->Init(src);
-  }
-  Init(p, std::move(filter));
+  Init(p);
 }
 
 float DepthProcessor::VfovDeg() const {
@@ -123,8 +129,8 @@ bool DepthProcessor::SetCamera(const CameraIntrinsics& cam,
     *error = "training FOV " + std::to_string(p_.hfov_deg) + " x " +
              std::to_string(VfovDeg()) + " deg does not fit in the camera (" +
              std::to_string(cam.width) + "x" + std::to_string(cam.height) +
-             ", about " + std::to_string(Fov(0.5 * cam.width, cam.fx)) +
-             " x " + std::to_string(Fov(0.5 * cam.height, cam.fy)) + " deg)";
+             ", about " + std::to_string(Fov(0.5 * cam.width, cam.fx)) + " x " +
+             std::to_string(Fov(0.5 * cam.height, cam.fy)) + " deg)";
     return false;
   }
   cam_ = cam;
@@ -195,21 +201,15 @@ bool DepthProcessor::Process(const uint16_t* raw, int width, int height,
 void DepthProcessor::Finish(std::vector<float>* out) {
   const int ow = p_.out_width, oh = p_.out_height;
 
-  // 2: real camera cleanup.
-  if (filter_)
-    filter_->Apply(&img_, ow, oh);
-
-  // 3-4: clip (still invalid = no return = far_clip), normalize.
+  // 2-3: clip (invalid = 0 -> near_clip), normalize.
   const float inv_range = 1.0f / (p_.far_clip - p_.near_clip);
   out->resize(img_.size());
   for (size_t i = 0; i < img_.size(); ++i) {
-    const float d = img_[i] > 0.0f
-                        ? std::clamp(img_[i], p_.near_clip, p_.far_clip)
-                        : p_.far_clip;
+    const float d = std::clamp(img_[i], p_.near_clip, p_.far_clip);
     (*out)[i] = (d - p_.near_clip) * inv_range;
   }
 
-  // 5: 3x3 Gaussian, horizontal into tmp_, vertical back into out.
+  // 4: 3x3 Gaussian, horizontal into tmp_, vertical back into out.
   if (p_.blur_sigma > 0.0f) {
     const float k0 = blur_k_[0], k1 = blur_k_[1], k2 = blur_k_[2];
     float* o = out->data();
@@ -217,8 +217,8 @@ void DepthProcessor::Finish(std::vector<float>* out) {
     for (int y = 0; y < oh; ++y) {
       const float* r = o + (size_t)y * ow;
       for (int x = 0; x < ow; ++x)
-        tmp_[(size_t)y * ow + x] = k0 * r[Reflect101(x - 1, ow)] +
-                                   k1 * r[x] + k2 * r[Reflect101(x + 1, ow)];
+        tmp_[(size_t)y * ow + x] = k0 * r[Reflect101(x - 1, ow)] + k1 * r[x] +
+                                   k2 * r[Reflect101(x + 1, ow)];
     }
     for (int y = 0; y < oh; ++y) {
       const float* up = tmp_.data() + (size_t)Reflect101(y - 1, oh) * ow;

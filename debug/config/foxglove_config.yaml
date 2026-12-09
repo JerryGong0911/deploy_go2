@@ -35,7 +35,7 @@ sim_domain_id: 1            # unitree_mujoco config.py DOMAIN_ID
 lowstate_topic: "rt/lowstate"
 lowcmd_topic: "rt/lowcmd"
 joystick_topic: "rt/wirelesscontroller"
-depth_topic: "rt/depth_image"   # go2.yaml depth.topic / unitree_mujoco DEPTH_TOPIC
+depth_topic: "rt/depth_image"   # go2.yaml / depth_config.yaml depth.topic / unitree_mujoco DEPTH_TOPIC
 
 # Foxglove WebSocket server: Foxglove -> Open connection -> Foxglove WebSocket
 # -> ws://<host>:<port>
@@ -59,7 +59,8 @@ depth_processed: true       # FOXGLOVE_DEPTH_PROCESSED: /depth/processed, every 
 depth_frame_id: "depth_front_optical"   # image frame, as unitree_mujoco's
                             # "<camera>_optical" for its depth_front camera
 depth_hfov: 78.0            # deg, training camera horizontal FOV for
-                            # /depth/processed/camera_info: must match go2.yaml
-                            # depth.hfov (vfov follows from height / width)
+                            # /depth/processed/camera_info: must match
+                            # perception/config/depth_config.yaml depth.hfov
+                            # (vfov follows from height / width)
 
 report_interval: 5.0        # s between rate reports on stdout, 0 = off

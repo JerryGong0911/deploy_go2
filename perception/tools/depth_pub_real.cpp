@@ -1,22 +1,26 @@
-// Real-robot depth publisher (go2_depth_pub_real): RealSense Z16 -> DepthProcessor
-// (depth.real: hole fill, denoise, training preprocessing) -> DDS.
+// Real-robot depth publisher (go2_depth_pub_real): RealSense Z16
+// -> librealsense filters on the full image (depth.real.rs_filters, see
+// rs_filter_chain.hpp) -> DepthProcessor (sampling at the training rays,
+// training preprocessing) -> DDS.
 //
 // Runs as its own process so camera I/O (USB stalls, driver hiccups, camera
 // restarts) and the per-pixel filtering never touch the controller's 50 Hz
 // loop. Publishes the network input (see depth_publisher.hpp), so
 // go2_deploy_cpp only copies it.
 //
-// Reads ../inference/config/go2.yaml (run from build/, like go2_deploy_cpp):
-// DDS domain / interface (real_robot), depth.topic, depth.real and
-// depth.real.camera.
+// Reads ../perception/config/depth_config.yaml (run from build/, like
+// go2_deploy_cpp): DDS domain / interface (real_robot), depth.topic, the
+// shared preprocessing, depth.real and depth.real.camera.
 
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
+#include <chrono>
 #include <exception>
 #include <iostream>
 #include <librealsense2/rs.hpp>
 #include <string>
 #include "depth_publisher.hpp"
+#include "rs_filter_chain.hpp"
 
 using depth_pub::stop_signal;
 
@@ -85,9 +89,12 @@ int main() {
     const int fps = cam["fps"].as<int>(30);
 
     // Same DDS domain / interface selection as go2_deploy_cpp, so the
-    // camera can also be tried against the simulation on a desk.
+    // camera can also be tested on its own on a desk.
     depth_pub::InitDds(config);
     depth_pub::Publisher publisher(depth, /*real=*/true);
+    const YAML::Node rs_filters = depth["real"]["rs_filters"];
+    std::cout << "Full image: " << RsFilterChain(rs_filters).Describe()
+              << std::endl;
     depth_pub::InstallSignalHandlers();
 
     // Outer loop: (re)open the camera, so unplug / replug recovers.
@@ -105,7 +112,7 @@ int main() {
         const float scale =
             StartCamera(&pipe, serial, width, height, fps, &intr);
         publisher.SetCamera(intr);  // throws if the FOV does not fit: fatal
-        publisher.Reset();
+        RsFilterChain filters(rs_filters);  // new history per camera start
         std::cout << "Publishing processed depth on " << publisher.topic()
                   << std::endl;
 
@@ -116,21 +123,29 @@ int main() {
             std::cerr << "No depth frame for 1 s" << std::endl;
             continue;
           }
-          rs2::depth_frame f = fs.get_depth_frame();
+          const rs2::depth_frame raw = fs.get_depth_frame();
           if (!domain_reported) {
             domain_reported = true;
             std::cout << "Depth timestamp domain: "
                       << rs2_timestamp_domain_to_string(
-                             f.get_frame_timestamp_domain())
+                             raw.get_frame_timestamp_domain())
                       << std::endl;
           }
+          const double stamp = CaptureTimeSec(raw);
+
+          // Full-resolution filtering first, then sampling.
+          const auto t0 = std::chrono::steady_clock::now();
+          const rs2::depth_frame f = filters.Process(raw);
+          const double filter_ms = std::chrono::duration<double, std::milli>(
+                                       std::chrono::steady_clock::now() - t0)
+                                       .count();
           const int stride = f.get_stride_in_bytes() / 2;  // Z16: 2 B/pixel
           const auto* z = static_cast<const uint16_t*>(f.get_data());
 
-          // Raw Z16 straight in: only the sampled pixels are converted to
+          // Z16 straight in: only the sampled pixels are converted to
           // meters (* scale). 0 = no return; DepthProcessor fills / clips it.
           publisher.PublishZ16(z, f.get_width(), f.get_height(), stride, scale,
-                               CaptureTimeSec(f));
+                               stamp, filters.empty() ? -1.0 : filter_ms);
         }
         pipe.stop();
       } catch (const rs2::error& e) {

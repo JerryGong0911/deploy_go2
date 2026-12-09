@@ -46,13 +46,12 @@ Publisher::Publisher(const YAML::Node& depth, bool real) {
   const auto& p = proc_.params();
   std::cout << "Depth processing (" << (real ? "real" : "sim") << "): scale "
             << p.depth_scale << ", nearest sampling to training FOV "
-            << p.hfov_deg << " x " << proc_.VfovDeg() << " deg, "
-            << (proc_.filter() ? proc_.filter()->Describe() : "no filter")
-            << ", clip [" << p.near_clip << ", " << p.far_clip << "] m, blur "
-            << (p.blur_sigma > 0.0f ? "3x3 sigma " + std::to_string(p.blur_sigma)
-                                    : std::string("off"))
-            << " -> "
-            << p.out_height << "x" << p.out_width << std::endl;
+            << p.hfov_deg << " x " << proc_.VfovDeg() << " deg, clip ["
+            << p.near_clip << ", " << p.far_clip << "] m, blur "
+            << (p.blur_sigma > 0.0f
+                    ? "3x3 sigma " + std::to_string(p.blur_sigma)
+                    : std::string("off"))
+            << " -> " << p.out_height << "x" << p.out_width << std::endl;
 
   publisher_.reset(
       new unitree::robot::ChannelPublisher<unitree_go::msg::dds_::HeightMap_>(
@@ -88,11 +87,13 @@ bool Publisher::Publish(const float* meters, int width, int height,
 }
 
 bool Publisher::PublishZ16(const uint16_t* raw, int width, int height,
-                           int stride, float units, double stamp) {
+                           int stride, float units, double stamp,
+                           double filter_ms) {
   std::string err;
   const auto t0 = std::chrono::steady_clock::now();
-  const bool ok =
-      proc_.Process(raw, width, height, stride, units, &out_, &err);
+  const bool ok = proc_.Process(raw, width, height, stride, units, &out_, &err);
+  if (ok && filter_ms >= 0.0)
+    filter_ms_.Add(filter_ms);
   return Send(ok, err, stamp, t0);
 }
 
@@ -119,14 +120,20 @@ bool Publisher::Send(bool ok, const std::string& err, double stamp,
 
   if (now - report_ >= std::chrono::seconds(5)) {
     const double dt = std::chrono::duration<double>(now - report_).count();
-    char buf[200];
+    char filter[64] = "";
+    if (filter_ms_.n > 0)
+      std::snprintf(filter, sizeof(filter),
+                    "full-image filter mean %.2f max %.2f ms, ",
+                    filter_ms_.Mean(), filter_ms_.max);
+    char buf[300];
     std::snprintf(buf, sizeof(buf),
-                  "depth: %.1f Hz on %s, process mean %.2f max %.2f ms, "
+                  "depth: %.1f Hz on %s, %sprocess mean %.2f max %.2f ms, "
                   "capture -> publish mean %.1f max %.1f ms",
-                  frames_ / dt, topic_.c_str(), process_ms_.Mean(),
+                  frames_ / dt, topic_.c_str(), filter, process_ms_.Mean(),
                   process_ms_.max, latency_ms_.Mean(), latency_ms_.max);
     std::cout << buf << std::endl;
     frames_ = 0;
+    filter_ms_ = Stat();
     process_ms_ = Stat();
     latency_ms_ = Stat();
     report_ = now;
