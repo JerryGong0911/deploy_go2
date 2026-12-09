@@ -6,7 +6,7 @@ set(CMAKE_BUILD_TYPE Debug)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # All executables in build/: they are run from there and read
-# ../config/*.yaml and ../inference/model/ relative to it.
+# ../<subdir>/config/*.yaml and ../inference/model/ relative to it.
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 
 # Dependencies shared by all subdirectories. Prebuilt packages from

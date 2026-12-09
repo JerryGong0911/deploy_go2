@@ -1,9 +1,9 @@
 // go2_foxglove_bridge: DDS -> Foxglove (WebSocket / MCAP) for debugging, see
-// foxglove_bridge.hpp and config/foxglove_config.yaml. Subscribe only, so it
-// can run next to go2_deploy_cpp on the robot or on a machine wired to it.
+// foxglove_bridge.hpp and debug/config/foxglove_config.yaml. Subscribe only, so
+// it can run next to go2_deploy_cpp on the robot or on a machine wired to it.
 //
 // Usage (from build/): ./go2_foxglove_bridge [config]
-//   config defaults to ../config/foxglove_config.yaml
+//   config defaults to ../debug/config/foxglove_config.yaml
 
 #include <yaml-cpp/yaml.h>
 #include <chrono>

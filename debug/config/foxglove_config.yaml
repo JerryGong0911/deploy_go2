@@ -2,7 +2,7 @@
 # go2_foxglove_bridge (debug/): DDS (unitree_sdk2) -> Foxglove, for debugging.
 # Subscribe only: it never publishes on DDS, so it cannot command the robot.
 # Run from build/:  ./go2_foxglove_bridge [config path]
-# (default ../config/foxglove_config.yaml)
+# (default ../debug/config/foxglove_config.yaml)
 #
 # Mirrors unitree_mujoco's Foxglove bridge (simulate_python/visualize_debug,
 # FOXGLOVE_* in its config.py): the topics both have use the same names and

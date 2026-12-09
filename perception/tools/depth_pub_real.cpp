@@ -6,8 +6,9 @@
 // loop. Publishes the network input (see depth_publisher.hpp), so
 // go2_deploy_cpp only copies it.
 //
-// Reads ../config/go2.yaml (run from build/, like go2_deploy_cpp): DDS domain /
-// interface (real_robot), depth.topic, depth.real and depth.real.camera.
+// Reads ../inference/config/go2.yaml (run from build/, like go2_deploy_cpp):
+// DDS domain / interface (real_robot), depth.topic, depth.real and
+// depth.real.camera.
 
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>

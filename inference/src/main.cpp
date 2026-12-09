@@ -9,7 +9,7 @@
 namespace {
 
 // Relative to build/, where the binary is run from.
-constexpr const char* kConfigPath = "../config/go2.yaml";
+constexpr const char* kConfigPath = "../inference/config/go2.yaml";
 
 volatile sig_atomic_t stop_signal = 0;
 void SignalHandler(int) {

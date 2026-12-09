@@ -24,8 +24,8 @@ class Node;
 
 // go2_foxglove_bridge: forwards DDS topics (unitree_sdk2) to Foxglove for
 // debugging, over a WebSocket server and optionally into an MCAP file
-// (config/foxglove_config.yaml, which lists the topics). Subscribe only: it
-// creates no DDS publisher, so it cannot command the robot.
+// (debug/config/foxglove_config.yaml, which lists the topics). Subscribe
+// only: it creates no DDS publisher, so it cannot command the robot.
 //
 // Mirrors unitree_mujoco's Foxglove bridge (simulate_python/visualize_debug):
 // /motors, /lowcmd, /imu and /depth/processed have the same names and layout,
@@ -33,7 +33,7 @@ class Node;
 namespace foxglove_bridge {
 
 // Relative to build/, where the binaries are run from.
-constexpr const char* kConfigPath = "../config/foxglove_config.yaml";
+constexpr const char* kConfigPath = "../debug/config/foxglove_config.yaml";
 constexpr int kNumMotors = 12;
 
 // DDS domain / interface from the bridge config, same selection as

@@ -25,7 +25,7 @@ class Node;
 namespace depth_pub {
 
 // Relative to build/, where the binaries are run from.
-constexpr const char* kConfigPath = "../config/go2.yaml";
+constexpr const char* kConfigPath = "../inference/config/go2.yaml";
 
 // Set by SIGINT / SIGTERM after InstallSignalHandlers().
 extern volatile sig_atomic_t stop_signal;
