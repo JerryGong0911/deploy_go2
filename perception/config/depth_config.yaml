@@ -57,7 +57,7 @@ depth:
                             # (realsense-ros disparity_filter + disparity_to_depth)
       spatial: false         # edge-preserving smoothing, small holes too
       temporal: false        # per-pixel EMA + fill from recent frames (adds lag)
-      hole_filling: farthest  # none | farthest | nearest | left: invalid
+      hole_filling: none  # none | farthest | nearest | left: invalid
                               # pixels take the largest / smallest raw value of
                               # the left / up / down neighbours (one pass,
                               # fills holes of any size; first / last row, first
