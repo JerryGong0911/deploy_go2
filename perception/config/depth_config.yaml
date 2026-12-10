@@ -39,7 +39,7 @@ depth:
   hfov: 72.0              # deg, training camera horizontal FOV (sensor
                           # horizontal_fov_deg); vfov follows from height / width
                           # (57.2 deg); must fit in the camera, see depth.real.camera
-  blur_sigma: 0.0         # 3x3 Gaussian on the normalized image (sensor blur /
+  blur_sigma: 1.0         # 3x3 Gaussian on the normalized image (sensor blur /
                           # blur_sigma), 0 = off
 
   # Real robot (go2_depth_pub_real): RealSense depth has holes (no return at
