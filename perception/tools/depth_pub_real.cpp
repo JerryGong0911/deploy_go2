@@ -15,10 +15,14 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 #include <chrono>
+#include <cstdio>
 #include <exception>
 #include <iostream>
 #include <librealsense2/rs.hpp>
+#include <stdexcept>
 #include <string>
+#include <utility>
+#include <vector>
 #include "depth_publisher.hpp"
 #include "rs_filter_chain.hpp"
 
@@ -37,10 +41,105 @@ bool CameraPresent(const std::string& serial) {
   return false;
 }
 
-// Opens the camera; returns the depth scale (raw Z16 unit -> meters) and the
-// depth stream intrinsics.
+// Depth sensor options from depth.real.camera, written at every camera start
+// (the camera keeps options set by other tools, e.g. realsense-viewer, until
+// it is power cycled). Unset (null / absent) = leave the camera as it is.
+struct SensorOptions {
+  int visual_preset = -1;    // RS2_OPTION_VISUAL_PRESET, -1 = unset
+  int emitter_enabled = -1;  // RS2_OPTION_EMITTER_ENABLED, -1 = unset
+  float laser_power = -1.0f;  // RS2_OPTION_LASER_POWER (mW), < 0 = unset
+};
+
+bool IsSet(const YAML::Node& n) {
+  return n && !n.IsNull();
+}
+
+int ParseName(const YAML::Node& n, const std::string& key,
+              const std::vector<std::pair<std::string, int>>& names) {
+  const std::string v = n.as<std::string>();
+  std::string all;
+  for (const auto& kv : names) {
+    if (v == kv.first)
+      return kv.second;
+    all += (all.empty() ? "" : " | ") + kv.first;
+  }
+  throw std::runtime_error("depth.real.camera." + key + " must be null | " +
+                           all + ", got '" + v + "'");
+}
+
+SensorOptions ParseSensorOptions(const YAML::Node& cam) {
+  SensorOptions o;
+  if (IsSet(cam["visual_preset"]))
+    o.visual_preset = ParseName(cam["visual_preset"], "visual_preset",
+                                {{"custom", RS2_RS400_VISUAL_PRESET_CUSTOM},
+                                 {"default", RS2_RS400_VISUAL_PRESET_DEFAULT},
+                                 {"hand", RS2_RS400_VISUAL_PRESET_HAND},
+                                 {"high_accuracy",
+                                  RS2_RS400_VISUAL_PRESET_HIGH_ACCURACY},
+                                 {"high_density",
+                                  RS2_RS400_VISUAL_PRESET_HIGH_DENSITY},
+                                 {"medium_density",
+                                  RS2_RS400_VISUAL_PRESET_MEDIUM_DENSITY}});
+  if (IsSet(cam["emitter_enabled"]))
+    o.emitter_enabled = ParseName(cam["emitter_enabled"], "emitter_enabled",
+                                  {{"off", 0}, {"laser", 1}, {"laser_auto", 2}});
+  if (IsSet(cam["laser_power"])) {
+    o.laser_power = cam["laser_power"].as<float>();
+    if (!(o.laser_power >= 0.0f))
+      throw std::runtime_error("depth.real.camera.laser_power must be >= 0");
+  }
+  return o;
+}
+
+// Sets one option, checked against the sensor's range (a config error:
+// std::runtime_error, fatal).
+void SetOption(rs2::sensor& s, rs2_option opt, float value) {
+  if (!s.supports(opt))
+    throw std::runtime_error(std::string("depth sensor has no option ") +
+                             rs2_option_to_string(opt));
+  const rs2::option_range r = s.get_option_range(opt);
+  if (value < r.min || value > r.max)
+    throw std::runtime_error(std::string(rs2_option_to_string(opt)) + " " +
+                             std::to_string(value) + " outside [" +
+                             std::to_string(r.min) + ", " +
+                             std::to_string(r.max) + "]");
+  s.set_option(opt, value);
+}
+
+// "<value> (<description>)" of an option, or "n/a".
+std::string OptionState(rs2::sensor& s, rs2_option opt) {
+  if (!s.supports(opt))
+    return "n/a";
+  const float v = s.get_option(opt);
+  const char* d = s.get_option_value_description(opt, v);
+  char buf[32];
+  std::snprintf(buf, sizeof(buf), "%g", v);
+  return d ? std::string(buf) + " (" + d + ")" : std::string(buf);
+}
+
+// Writes the set options (preset first: it overrides e.g. the laser power),
+// then prints the sensor state.
+void ApplySensorOptions(rs2::depth_sensor s, const SensorOptions& o) {
+  if (o.visual_preset >= 0)
+    SetOption(s, RS2_OPTION_VISUAL_PRESET, (float)o.visual_preset);
+  if (o.emitter_enabled >= 0)
+    SetOption(s, RS2_OPTION_EMITTER_ENABLED, (float)o.emitter_enabled);
+  if (o.laser_power >= 0.0f)
+    SetOption(s, RS2_OPTION_LASER_POWER, o.laser_power);
+  const bool any =
+      o.visual_preset >= 0 || o.emitter_enabled >= 0 || o.laser_power >= 0.0f;
+  std::cout << "Depth sensor (" << (any ? "options set from config" : "as is")
+            << "): preset " << OptionState(s, RS2_OPTION_VISUAL_PRESET)
+            << ", emitter " << OptionState(s, RS2_OPTION_EMITTER_ENABLED)
+            << ", laser power " << OptionState(s, RS2_OPTION_LASER_POWER)
+            << std::endl;
+}
+
+// Opens the camera and applies the sensor options; returns the depth scale
+// (raw Z16 unit -> meters) and the depth stream intrinsics.
 float StartCamera(rs2::pipeline* pipe, const std::string& serial, int width,
-                  int height, int fps, CameraIntrinsics* intr) {
+                  int height, int fps, const SensorOptions& opts,
+                  CameraIntrinsics* intr) {
   rs2::config cfg;
   if (!serial.empty())
     cfg.enable_device(serial);
@@ -59,7 +158,9 @@ float StartCamera(rs2::pipeline* pipe, const std::string& serial, int width,
   intr->fy = in.fy;
   intr->ppx = in.ppx;
   intr->ppy = in.ppy;
-  return dev.first<rs2::depth_sensor>().get_depth_scale();
+  auto sensor = dev.first<rs2::depth_sensor>();
+  ApplySensorOptions(sensor, opts);
+  return sensor.get_depth_scale();
 }
 
 // Capture time on the host wall clock [s]: the frame timestamp when
@@ -87,6 +188,7 @@ int main() {
     const int width = cam["width"].as<int>(640);
     const int height = cam["height"].as<int>(480);
     const int fps = cam["fps"].as<int>(30);
+    const SensorOptions sensor_opts = ParseSensorOptions(cam);
 
     // Same DDS domain / interface selection as go2_deploy_cpp, so the
     // camera can also be tested on its own on a desk.
@@ -110,7 +212,7 @@ int main() {
         rs2::pipeline pipe;
         CameraIntrinsics intr;
         const float scale =
-            StartCamera(&pipe, serial, width, height, fps, &intr);
+            StartCamera(&pipe, serial, width, height, fps, sensor_opts, &intr);
         publisher.SetCamera(intr);  // throws if the FOV does not fit: fatal
         RsFilterChain filters(rs_filters);  // new history per camera start
         std::cout << "Publishing processed depth on " << publisher.topic()

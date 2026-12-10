@@ -75,3 +75,17 @@ depth:
                           # (depth.hfov). Vertical binds: vfov = 2 atan(0.75
                           # tan(hfov / 2)) must fit in ~58 deg (pp is off
                           # centre), so hfov <= ~72.5; larger is a startup error
+
+      # Depth sensor options, written at every camera start (preset first,
+      # it overrides e.g. the laser power). null = leave the camera as it is:
+      # it keeps what other tools (realsense-viewer) set until power cycled;
+      # factory state: preset custom, emitter laser, laser power 150. The
+      # state in use is printed at startup.
+      visual_preset: null     # custom | default | hand | high_accuracy (fewer
+                              # holes filled, fewer wrong values) |
+                              # high_density (more filled, more wrong values) |
+                              # medium_density
+      emitter_enabled: null   # off | laser (projector on: texture for
+                              # plain floors / walls) | laser_auto (firmware
+                              # switches it on / off by itself)
+      laser_power: null       # mW, 0..360 (D435), higher = more texture
