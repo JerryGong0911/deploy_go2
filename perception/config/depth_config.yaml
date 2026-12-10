@@ -36,10 +36,10 @@ depth:
   far_clip: 2.0           # m
   height: 48              # network input rows
   width: 64               # network input cols
-  hfov: 78.0              # deg, training camera horizontal FOV (sensor
+  hfov: 72.0              # deg, training camera horizontal FOV (sensor
                           # horizontal_fov_deg); vfov follows from height / width
-                          # (62.5 deg); must fit in the camera, see depth.real.camera
-  blur_sigma: 1.0         # 3x3 Gaussian on the normalized image (sensor blur /
+                          # (57.2 deg); must fit in the camera, see depth.real.camera
+  blur_sigma: 0.0         # 3x3 Gaussian on the normalized image (sensor blur /
                           # blur_sigma), 0 = off
 
   # Real robot (go2_depth_pub_real): RealSense depth has holes (no return at
@@ -69,7 +69,9 @@ depth:
 
     camera:
       serial: ""          # empty = first camera found
-      width: 640          # 4:3 like the network input. D435 at 640x480:
-      height: 480         # fx = fy = 388.3, pp (323.8, 237.8), 78.98 x 63.43 deg;
-                          # with the off-centre pp hfov up to ~78.5 fits
-      fps: 30
+      width: 848          # depth stream. D435I at 848x480: fx = fy = 428.8,
+      height: 480         # pp (428.2, 237.6), 89.4 x 58.5 deg
+      fps: 30             # the training FOV is cropped from the full image
+                          # (depth.hfov). Vertical binds: vfov = 2 atan(0.75
+                          # tan(hfov / 2)) must fit in ~58 deg (pp is off
+                          # centre), so hfov <= ~72.5; larger is a startup error
