@@ -3,7 +3,7 @@
 #   real_robot: true  -> real Go2, DDS domain 0 on network_interface,
 #                        sport/motion services are released at startup
 #   real_robot: false -> unitree_mujoco, DDS domain sim_domain_id on "lo"
-real_robot: false
+real_robot: true
 network_interface: "eth0"   # NIC connected to the robot (real_robot only)
 sim_domain_id: 1            # must match domain_id in unitree_mujoco config
 
