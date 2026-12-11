@@ -127,7 +127,7 @@ void DepthInput::MsgHandler(const void* message) {
 // Empty if the message matches depth.height x depth.width, else the reason.
 std::string DepthInput::Validate(
     const unitree_go::msg::dds_::HeightMap_& msg) const {
-  if (msg.width() != width_ || msg.height() != height_)
+  if (msg.width() != (uint32_t)width_ || msg.height() != (uint32_t)height_)
     return "size " + std::to_string(msg.height()) + "x" +
            std::to_string(msg.width()) + " != depth.height x depth.width (" +
            std::to_string(height_) + "x" + std::to_string(width_) + ")";
