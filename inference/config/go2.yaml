@@ -53,7 +53,7 @@ safety:
 # generic 2D float grid): width x height = depth.width x depth.height, data =
 # row-major normalized depth in [0, 1], frame_id = "real" | "sim".
 depth:
-  enable: true
+  enable: false
   topic: "rt/depth_image"
   target: "encoder"       # network taking depth as its 2nd data input: policy | encoder
   update_interval: 5      # control steps (20 ms) per depth refresh; 5 = 10 Hz
