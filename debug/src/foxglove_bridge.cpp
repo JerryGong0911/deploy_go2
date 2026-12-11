@@ -9,6 +9,7 @@
 #include <initializer_list>
 #include <iostream>
 #include <stdexcept>
+#include <utility>
 #include "json_writer.hpp"
 
 namespace foxglove_bridge {
@@ -131,10 +132,53 @@ std::string StatsSchema() {
   JsonWriter j;
   BeginObjectSchema(&j);
   for (const char* k : {"lowstate_hz", "lowcmd_hz", "joystick_hz", "depth_hz",
-                        "lowcmd_age_ms", "depth_age_ms"})
+                        "depth_info_hz", "depth_debug_hz", "lowcmd_age_ms",
+                        "depth_age_ms"})
     TypeSchema(&j, k, "number");
   EndObjectSchema(&j);
   return j.str();
+}
+
+// go2_depth_pub_real <depth_prefix>/raw/info (perception/camera/inc/camera_node.hpp).
+std::string DepthRawInfoSchema() {
+  JsonWriter j;
+  BeginObjectSchema(&j);
+  for (const char* k : {"frame", "dropped", "interval_ms", "receive_ms",
+                        "skipped", "exposure_us", "gain", "laser_power",
+                        "emitter"})
+    TypeSchema(&j, k, "number");
+  EndObjectSchema(&j);
+  return j.str();
+}
+
+// go2_depth_pub_real <depth_prefix>/processed/info
+// (perception/process/inc/process_node.hpp).
+std::string DepthProcessedInfoSchema() {
+  JsonWriter j;
+  BeginObjectSchema(&j);
+  TypeSchema(&j, "blind", "boolean");
+  for (const char* k : {"raw_invalid", "filtered_invalid", "wait_ms",
+                        "filter_ms", "process_ms", "latency_ms"})
+    TypeSchema(&j, k, "number");
+  EndObjectSchema(&j);
+  return j.str();
+}
+
+foxglove::messages::CameraCalibrationChannel MakeCalibChannel(
+    const std::string& topic) {
+  auto ch = foxglove::messages::CameraCalibrationChannel::create(topic);
+  if (!ch.has_value())
+    throw std::runtime_error("foxglove channel " + topic + ": " +
+                             foxglove::strerror(ch.error()));
+  return std::move(ch.value());
+}
+
+foxglove::messages::RawImageChannel MakeImageChannel(const std::string& topic) {
+  auto ch = foxglove::messages::RawImageChannel::create(topic);
+  if (!ch.has_value())
+    throw std::runtime_error("foxglove channel " + topic + ": " +
+                             foxglove::strerror(ch.error()));
+  return std::move(ch.value());
 }
 
 void XyzObject(JsonWriter* j, const char* key, const std::array<float, 3>& v) {
@@ -254,6 +298,9 @@ Bridge::Bridge(const YAML::Node& config) {
   const bool lowcmd = config["lowcmd"].as<bool>(true);
   const bool joystick = config["joystick"].as<bool>(true);
   const bool depth = config["depth_processed"].as<bool>(true);
+  const bool depth_info = config["depth_info"].as<bool>(true);
+  const bool depth_debug = config["depth_debug"].as<bool>(true);
+  const auto depth_prefix = config["depth_prefix"].as<std::string>("rt/depth");
 
   motors_ch_.emplace(MakeJsonChannel("/motors", MotorsSchema()));
   imu_ch_.emplace(MakeJsonChannel("/imu", ImuSchema()));
@@ -263,12 +310,19 @@ Bridge::Bridge(const YAML::Node& config) {
     lowcmd_ch_.emplace(MakeJsonChannel("/lowcmd", LowCmdSchema()));
   if (joystick)
     joystick_ch_.emplace(MakeJsonChannel("/joystick", JoystickSchema()));
-  if (depth) {
-    auto ch = foxglove::messages::RawImageChannel::create("/depth/processed");
-    if (!ch.has_value())
-      throw std::runtime_error(std::string("foxglove channel /depth/processed: ") +
-                               foxglove::strerror(ch.error()));
-    depth_ch_.emplace(std::move(ch.value()));
+  if (depth)
+    depth_ch_.emplace(MakeImageChannel("/depth/processed"));
+  if (depth_info) {
+    raw_info_ch_.emplace(MakeJsonChannel("/depth/raw/info", DepthRawInfoSchema()));
+    processed_info_ch_.emplace(
+        MakeJsonChannel("/depth/processed/info", DepthProcessedInfoSchema()));
+  }
+  if (depth_debug) {
+    raw_ch_.emplace(MakeImageChannel("/depth/raw"));
+    filtered_ch_.emplace(MakeImageChannel("/depth/filtered"));
+    unfiltered_ch_.emplace(MakeImageChannel("/depth/unfiltered"));
+    network_calib_ch_.emplace(MakeCalibChannel("/depth/processed/camera_info"));
+    preview_calib_ch_.emplace(MakeCalibChannel("/depth/raw/camera_info"));
   }
 
   // Subscribe only. rt/lowcmd is always read: /motors carries its targets.
@@ -303,6 +357,42 @@ Bridge::Bridge(const YAML::Node& config) {
     std::cout << "  " << topic << " -> /depth/processed (frame "
               << depth_frame_id_ << ")" << std::endl;
   }
+  if (depth_info) {
+    // <depth_prefix><suffix> -> /depth<suffix>
+    const std::pair<const char*, foxglove::RawChannel*> info[] = {
+        {"/raw/info", &*raw_info_ch_}, {"/processed/info", &*processed_info_ch_}};
+    for (const auto& [suffix, ch] : info) {
+      const std::string topic = depth_prefix + suffix;
+      depth_info_subs_.emplace_back(
+          new unitree::robot::ChannelSubscriber<std_msgs::msg::dds_::String_>(topic));
+      depth_info_subs_.back()->InitChannel(
+          std::bind(&Bridge::OnDepthInfo, this, ch, _1), 1);
+      std::cout << "  " << topic << " -> /depth" << suffix << std::endl;
+    }
+  }
+  if (depth_debug) {
+    // Subscribing wakes go2_depth_pub_real's debug node.
+    const std::pair<const char*, foxglove::messages::RawImageChannel*> images[] = {
+        {"/raw", &*raw_ch_}, {"/filtered", &*filtered_ch_},
+        {"/unfiltered", &*unfiltered_ch_}};
+    for (const auto& [suffix, ch] : images) {
+      const std::string topic = depth_prefix + suffix;
+      depth_debug_subs_.emplace_back(
+          new unitree::robot::ChannelSubscriber<unitree_go::msg::dds_::HeightMap_>(
+              topic));
+      depth_debug_subs_.back()->InitChannel(
+          std::bind(&Bridge::OnDepthDebug, this, ch, _1), 1);
+      std::cout << "  " << topic << " -> /depth" << suffix << std::endl;
+    }
+    const std::string topic = depth_prefix + "/camera_info";
+    depth_info_subs_.emplace_back(
+        new unitree::robot::ChannelSubscriber<std_msgs::msg::dds_::String_>(topic));
+    depth_info_subs_.back()->InitChannel(
+        std::bind(&Bridge::OnDepthCameraInfo, this, _1), 1);
+    std::cout << "  " << topic
+              << " -> /depth/processed/camera_info, /depth/raw/camera_info"
+              << std::endl;
+  }
   rate_window_start_ = Clock::now();
 }
 
@@ -312,6 +402,8 @@ Bridge::~Bridge() {
   lowcmd_sub_.reset();
   joystick_sub_.reset();
   depth_sub_.reset();
+  depth_info_subs_.clear();
+  depth_debug_subs_.clear();
   if (mcap_) {
     const auto err = mcap_->close();
     if (err != foxglove::FoxgloveError::Ok)
@@ -433,10 +525,68 @@ void Bridge::OnJoystick(const void* message) {
 void Bridge::OnDepth(const void* message) {
   depth_rate_.count.fetch_add(1, std::memory_order_relaxed);
   const auto& msg = *static_cast<const unitree_go::msg::dds_::HeightMap_*>(message);
+  depth_stamp_.store(msg.stamp(), std::memory_order_relaxed);
+  LogHeightMap(*depth_ch_, msg);
+}
+
+// go2_depth_pub_real debug images (raw / filtered previews in meters, the
+// unfiltered network input), at its depth.real.debug.hz.
+void Bridge::OnDepthDebug(foxglove::messages::RawImageChannel* channel,
+                          const void* message) {
+  if (channel == &*unfiltered_ch_)
+    depth_debug_rate_.count.fetch_add(1, std::memory_order_relaxed);
+  LogHeightMap(*channel,
+               *static_cast<const unitree_go::msg::dds_::HeightMap_*>(message));
+}
+
+// go2_depth_pub_real per-frame info, JSON as published.
+void Bridge::OnDepthInfo(foxglove::RawChannel* channel, const void* message) {
+  if (channel == &*processed_info_ch_)
+    depth_info_rate_.count.fetch_add(1, std::memory_order_relaxed);
+  const auto& msg = *static_cast<const std_msgs::msg::dds_::String_*>(message);
+  if (!msg.data().empty())
+    LogJson(*channel, msg.data());
+}
+
+// {"source": {...}, "network": {...}, "preview": {...}}, each width, height,
+// fx, fy, cx, cy (perception/debug/inc/debug_node.hpp); JSON is YAML, so yaml-cpp
+// parses it. Pinhole without distortion, in the image frame.
+void Bridge::OnDepthCameraInfo(const void* message) {
+  const auto& msg = *static_cast<const std_msgs::msg::dds_::String_*>(message);
+  try {
+    const YAML::Node info = YAML::Load(msg.data());
+    const auto ts = StampOrNow(0.0);
+    const std::pair<const char*, foxglove::messages::CameraCalibrationChannel*>
+        targets[] = {{"network", &*network_calib_ch_},
+                     {"preview", &*preview_calib_ch_}};
+    for (const auto& [key, ch] : targets) {
+      const YAML::Node n = info[key];
+      if (!n)
+        continue;
+      const double fx = n["fx"].as<double>(), fy = n["fy"].as<double>();
+      const double cx = n["cx"].as<double>(), cy = n["cy"].as<double>();
+      foxglove::messages::CameraCalibration c;
+      c.timestamp = ts;
+      c.frame_id = depth_frame_id_;
+      c.width = n["width"].as<uint32_t>();
+      c.height = n["height"].as<uint32_t>();
+      c.distortion_model = "plumb_bob";
+      c.d = {0.0, 0.0, 0.0, 0.0, 0.0};
+      c.k = {fx, 0.0, cx, 0.0, fy, cy, 0.0, 0.0, 1.0};
+      c.r = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
+      c.p = {fx, 0.0, cx, 0.0, 0.0, fy, cy, 0.0, 0.0, 0.0, 1.0, 0.0};
+      ch->log(c);
+    }
+  } catch (const YAML::Exception& e) {
+    std::cerr << "depth camera_info: " << e.what() << std::endl;
+  }
+}
+
+void Bridge::LogHeightMap(foxglove::messages::RawImageChannel& channel,
+                          const unitree_go::msg::dds_::HeightMap_& msg) {
   const size_t n = static_cast<size_t>(msg.width()) * msg.height();
   if (msg.width() <= 0 || msg.height() <= 0 || msg.data().size() != n)
     return;  // malformed; go2_deploy_cpp reports size mismatches
-  depth_stamp_.store(msg.stamp(), std::memory_order_relaxed);
   foxglove::messages::RawImage image;
   image.timestamp = StampOrNow(msg.stamp());
   image.frame_id = depth_frame_id_;
@@ -446,7 +596,7 @@ void Bridge::OnDepth(const void* message) {
   image.step = msg.width() * sizeof(float);
   image.data.resize(n * sizeof(float));
   std::memcpy(image.data.data(), msg.data().data(), image.data.size());
-  depth_ch_->log(image);
+  channel.log(image);
 }
 
 // ------------------------------------------------------------ main thread
@@ -455,7 +605,8 @@ void Bridge::PublishStats() {
   const auto now = Clock::now();
   const double dt = std::chrono::duration<double>(now - rate_window_start_).count();
   if (dt >= 1.0) {
-    for (Rate* r : {&lowstate_rate_, &lowcmd_rate_, &joystick_rate_, &depth_rate_}) {
+    for (Rate* r : {&lowstate_rate_, &lowcmd_rate_, &joystick_rate_, &depth_rate_,
+                    &depth_info_rate_, &depth_debug_rate_}) {
       const uint64_t c = r->count.load(std::memory_order_relaxed);
       r->hz = (c - r->window_count) / dt;
       r->window_count = c;
@@ -470,6 +621,10 @@ void Bridge::PublishStats() {
     j.Key("joystick_hz").Number(joystick_rate_.hz);
   if (depth_sub_)
     j.Key("depth_hz").Number(depth_rate_.hz);
+  if (!depth_info_subs_.empty())
+    j.Key("depth_info_hz").Number(depth_info_rate_.hz);
+  if (!depth_debug_subs_.empty())
+    j.Key("depth_debug_hz").Number(depth_debug_rate_.hz);
   {
     std::lock_guard<std::mutex> lock(cmd_mutex_);
     if (cmd_)
@@ -498,6 +653,10 @@ void Bridge::Report() {
     line += rate("joystick", joystick_rate_);
   if (depth_sub_)
     line += rate("depth", depth_rate_);
+  if (!depth_info_subs_.empty())
+    line += rate("depth info", depth_info_rate_);
+  if (!depth_debug_subs_.empty())
+    line += rate("depth debug", depth_debug_rate_);
   std::cout << line << std::endl;
 }
 

@@ -17,8 +17,27 @@
 #   /motors           + temp (deg C) per joint, tick (LowState tick)
 #   /lowstate         tick, foot_force (FR, FL, RR, RL), power_v, power_a
 #   /joystick         lx, ly, rx, ry, keys and buttons by name
-#   /bridge_stats     lowstate / lowcmd / joystick / depth rate (Hz),
-#                     lowcmd_age_ms, depth_age_ms (capture stamp -> now)
+#   /bridge_stats     lowstate / lowcmd / joystick / depth / depth info / depth
+#                     debug rate (Hz), lowcmd_age_ms, depth_age_ms (capture
+#                     stamp -> now)
+# go2_depth_pub_real (robot only, <depth_prefix>/... -> /depth/...; see
+# perception/config/depth_config.yaml depth.real.topic_prefix / debug):
+#   /depth/raw/info        before processing, per frame: frame, dropped,
+#                          interval_ms, receive_ms, skipped, exposure_us, gain,
+#                          laser_power, emitter
+#   /depth/processed/info  after processing, per frame: blind, raw_invalid,
+#                          filtered_invalid, wait_ms, filter_ms, process_ms,
+#                          latency_ms
+#   /depth/raw             32FC1 meters, training crop of the raw image
+#   /depth/filtered        32FC1 meters, same after the librealsense filters
+#   /depth/unfiltered      32FC1 [0, 1], network input without the filters
+#                          (compare with /depth/processed)
+#   /depth/processed/camera_info  CameraCalibration of /depth/processed and
+#                          /depth/unfiltered (64x48)
+#   /depth/raw/camera_info CameraCalibration of /depth/raw and /depth/filtered
+#                          (preview); both from the camera intrinsics read by
+#                          go2_depth_pub_real and its actual crop, 1 Hz: pick
+#                          them as Calibration in the Image panel
 # JSON topics have a JSON schema, so Plot autocompletes the paths.
 
 # DDS side, same selection as go2_deploy_cpp (set independently: the bridge may
@@ -56,5 +75,12 @@ joystick: true              # /joystick
 depth_processed: true       # FOXGLOVE_DEPTH_PROCESSED: /depth/processed, every frame
 depth_frame_id: "depth_front_optical"   # image frame, as unitree_mujoco's
                             # "<camera>_optical" for its depth_front camera
+# go2_depth_pub_real pipeline topics (no data in simulation)
+depth_prefix: "rt/depth"    # depth_config.yaml depth.real.topic_prefix
+depth_info: true            # /depth/raw/info, /depth/processed/info
+depth_debug: true           # /depth/raw, /depth/filtered, /depth/unfiltered,
+                            # /depth/*/camera_info;
+                            # subscribing wakes go2_depth_pub_real's debug
+                            # node (asleep while no bridge runs)
 
 report_interval: 5.0        # s between rate reports on stdout, 0 = off

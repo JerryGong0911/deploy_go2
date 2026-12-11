@@ -12,10 +12,12 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <vector>
 #include <unitree/idl/go2/HeightMap_.hpp>
 #include <unitree/idl/go2/LowCmd_.hpp>
 #include <unitree/idl/go2/LowState_.hpp>
 #include <unitree/idl/go2/WirelessController_.hpp>
+#include <unitree/idl/ros2/String_.hpp>
 #include <unitree/robot/channel/channel_subscriber.hpp>
 
 namespace YAML {
@@ -29,7 +31,10 @@ class Node;
 //
 // Mirrors unitree_mujoco's Foxglove bridge (simulate_python/visualize_debug):
 // /motors, /lowcmd, /imu and /depth/processed have the same names and layout,
-// so one Foxglove layout works in simulation and on the robot.
+// so one Foxglove layout works in simulation and on the robot. The depth
+// pipeline topics of go2_depth_pub_real (real robot only: before / after
+// processing info, debug images) are forwarded too; subscribing the debug
+// images is what wakes its debug node.
 namespace foxglove_bridge {
 
 // Relative to build/, where the binaries are run from.
@@ -91,6 +96,15 @@ class Bridge {
   void OnLowCmd(const void* message);
   void OnJoystick(const void* message);
   void OnDepth(const void* message);
+  // HeightMap_ (2D float grid) -> 32FC1 image on channel.
+  void LogHeightMap(foxglove::messages::RawImageChannel& channel,
+                    const unitree_go::msg::dds_::HeightMap_& msg);
+  void OnDepthDebug(foxglove::messages::RawImageChannel* channel,
+                    const void* message);
+  // std_msgs String_ carrying JSON -> JSON channel, as is.
+  void OnDepthInfo(foxglove::RawChannel* channel, const void* message);
+  // go2_depth_pub_real camera_info (JSON intrinsics) -> CameraCalibration.
+  void OnDepthCameraInfo(const void* message);
 
   double state_hz_ = 50.0;
   std::string depth_frame_id_;
@@ -101,11 +115,17 @@ class Bridge {
   std::string mcap_path_;
 
   std::optional<foxglove::RawChannel> motors_ch_, imu_ch_, lowstate_ch_,
-      lowcmd_ch_, joystick_ch_, stats_ch_;
-  std::optional<foxglove::messages::RawImageChannel> depth_ch_;
+      lowcmd_ch_, joystick_ch_, stats_ch_, raw_info_ch_, processed_info_ch_;
+  std::optional<foxglove::messages::RawImageChannel> depth_ch_, raw_ch_,
+      filtered_ch_, unfiltered_ch_;
+  // network (/depth/processed, /depth/unfiltered), preview (/depth/raw,
+  // /depth/filtered) intrinsics.
+  std::optional<foxglove::messages::CameraCalibrationChannel> network_calib_ch_,
+      preview_calib_ch_;
 
   Throttle state_throttle_, lowcmd_throttle_, joystick_throttle_;
-  Rate lowstate_rate_, lowcmd_rate_, joystick_rate_, depth_rate_;
+  Rate lowstate_rate_, lowcmd_rate_, joystick_rate_, depth_rate_,
+      depth_info_rate_, depth_debug_rate_;
   Clock::time_point rate_window_start_;
 
   std::mutex cmd_mutex_;  // guards cmd_ and cmd_received_
@@ -122,6 +142,13 @@ class Bridge {
       joystick_sub_;
   unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>
       depth_sub_;
+  // go2_depth_pub_real <depth_prefix>/...: raw/info, processed/info; raw,
+  // filtered, unfiltered.
+  std::vector<unitree::robot::ChannelSubscriberPtr<std_msgs::msg::dds_::String_>>
+      depth_info_subs_;  // + camera_info (with depth_debug)
+  std::vector<
+      unitree::robot::ChannelSubscriberPtr<unitree_go::msg::dds_::HeightMap_>>
+      depth_debug_subs_;
 };
 
 }  // namespace foxglove_bridge
