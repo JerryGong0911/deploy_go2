@@ -1,14 +1,12 @@
-#ifndef PERCEPTION_TOOLS_RS_FILTER_CHAIN_HPP_
-#define PERCEPTION_TOOLS_RS_FILTER_CHAIN_HPP_
+#ifndef PERCEPTION_PROCESS_RS_FILTER_CHAIN_HPP_
+#define PERCEPTION_PROCESS_RS_FILTER_CHAIN_HPP_
 
 #include <librealsense2/rs.hpp>
 #include <memory>
 #include <string>
 #include <vector>
+#include "depth_config.hpp"
 
-namespace YAML {
-class Node;
-}
 
 // librealsense post-processing on the full camera image, before
 // DepthProcessor crops / resizes it (go2_depth_pub_real only;
@@ -29,8 +27,7 @@ class Node;
 // the camera restarts.
 class RsFilterChain {
  public:
-  // node: depth.real.rs_filters; undefined = all filters off.
-  explicit RsFilterChain(const YAML::Node& node);
+  explicit RsFilterChain(const RsFilterParams& params);
 
   // Runs the enabled filters; returns the input frame if all are off.
   rs2::depth_frame Process(const rs2::depth_frame& frame);
@@ -43,4 +40,4 @@ class RsFilterChain {
   std::string describe_;
 };
 
-#endif  // PERCEPTION_TOOLS_RS_FILTER_CHAIN_HPP_
+#endif  // PERCEPTION_PROCESS_RS_FILTER_CHAIN_HPP_

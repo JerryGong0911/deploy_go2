@@ -1,7 +1,7 @@
 #include "depth_processor.hpp"
-#include <yaml-cpp/yaml.h>
 #include <cmath>
 #include <limits>
+#include <sstream>
 #include <opencv2/core.hpp>
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
@@ -34,7 +34,7 @@ double Fov(double half_extent, double f) {
 
 }  // namespace
 
-void DepthProcessor::Init(const Params& params) {
+DepthProcessor::DepthProcessor(const Params& params) {
   if (params.out_width <= 0 || params.out_height <= 0)
     throw std::runtime_error("depth: out_width / out_height must be > 0");
   if (!(params.far_clip > params.near_clip))
@@ -45,48 +45,18 @@ void DepthProcessor::Init(const Params& params) {
     throw std::runtime_error("depth: blur_sigma must be >= 0");
   p_ = params;
   range_ = p_.far_clip - p_.near_clip;
-  cam_ = CameraIntrinsics();
-  crop_ = Crop();
 }
 
-void DepthProcessor::Init(const YAML::Node& depth, bool real_robot) {
-  const char* source = real_robot ? "real" : "sim";
-  // Moved under depth.real: fail instead of silently ignoring.
-  if (depth["depth_scale"])
-    throw std::runtime_error("depth.depth_scale moved to depth.real");
-  const YAML::Node src = depth[source];
-  if (!src)
-    throw std::runtime_error(std::string("no 'depth.") + source +
-                             "' block in config");
-  // The sampled-image cleanup (DepthFilter) was removed: the full image is
-  // filtered by librealsense before sampling (depth.real.rs_filters).
-  for (const char* key : {"hole_fill", "hole_fill_iters", "median_kernel",
-                          "temporal_alpha", "temporal_delta"}) {
-    if (src[key])
-      throw std::runtime_error(
-          std::string("depth.") + source + "." + key +
-          " was removed: use depth.real.rs_filters (full image)");
-  }
-  if (src["invalid_to_far"])
-    throw std::runtime_error(std::string("depth.") + source +
-                             ".invalid_to_far was removed: invalid pixels "
-                             "are clipped like any reading -> near_clip");
-  // The FOV now comes from depth.hfov and the camera intrinsics.
-  if (depth["crop"] || src["crop"])
-    throw std::runtime_error(
-        "depth crop was removed: the image is sampled to the training FOV "
-        "(depth.hfov) using the camera intrinsics");
-
-  Params p;
-  p.depth_scale = src["depth_scale"].as<float>(1.0f);
-  p.hfov_deg = depth["hfov"].as<float>();
-  p.near_clip = depth["near_clip"].as<float>();
-  p.far_clip = depth["far_clip"].as<float>();
-  p.blur_sigma = depth["blur_sigma"].as<float>(0.0f);
-  p.out_width = depth["width"].as<int>();
-  p.out_height = depth["height"].as<int>();
-
-  Init(p);
+std::string DepthProcessor::Describe() const {
+  std::ostringstream ss;
+  ss << "scale " << p_.depth_scale
+     << ", crop + INTER_NEAREST resize to training FOV " << p_.hfov_deg
+     << " x " << VfovDeg() << " deg, clip [" << p_.near_clip << ", "
+     << p_.far_clip << "] m, blur "
+     << (p_.blur_sigma > 0.0f ? "3x3 sigma " + std::to_string(p_.blur_sigma)
+                              : std::string("off"))
+     << " -> " << p_.out_height << "x" << p_.out_width;
+  return ss.str();
 }
 
 float DepthProcessor::VfovDeg() const {

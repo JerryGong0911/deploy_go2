@@ -47,6 +47,41 @@ depth:
   real:
     depth_scale: 1.0      # extra factor on Z16 * camera depth units (m), keep 1
 
+    # go2_depth_pub_real runs three sub-nodes (threads in one process):
+    #   camera  (before processing): RealSense driver
+    #           -> <topic_prefix>/raw/info (per frame JSON: frame number,
+    #           dropped, interval, capture -> received, frames skipped by
+    #           processing, exposure / gain / laser metadata)
+    #   process (after processing): blind check -> rs_filters ->
+    #           DepthProcessor -> depth.topic (network input)
+    #           -> <topic_prefix>/processed/info (per frame JSON: blind,
+    #           raw / filtered invalid fraction, wait / filter / process ms,
+    #           capture -> publish latency)
+    #   debug   debug images, see debug below
+    # go2_foxglove_bridge depth_prefix must match topic_prefix.
+    topic_prefix: "rt/depth"
+
+    # Debug node: asleep (no work, no frames handed to it) until something
+    # subscribes to its topics, i.e. go2_foxglove_bridge started with
+    # depth_debug: true; asleep again when it stops. Never delays depth.topic
+    # (own thread; it gets the frame after it was published). Topics
+    # (HeightMap_ as a 2D float grid, stamp = capture time):
+    #   <topic_prefix>/raw         training crop of the raw image, meters
+    #                              (0 = no return), preview_width wide
+    #   <topic_prefix>/filtered    same after rs_filters (filters on, not blind)
+    #   <topic_prefix>/unfiltered  network input without rs_filters
+    #                              (compare with depth.topic)
+    #   <topic_prefix>/camera_info JSON intrinsics (fx, fy, cx, cy, size) of
+    #                              the source camera, the network input and
+    #                              the preview, from the librealsense
+    #                              intrinsics and the actual crop; at camera
+    #                              start and every second
+    debug:
+      enable: true          # false: no debug node at all
+      hz: 10                # max image rate while awake
+      preview_width: 160    # px, raw / filtered preview (INTER_NEAREST from
+                            # the training crop, aspect kept)
+
     # librealsense post-processing on the full camera image (camera.width x
     # camera.height), before cropping / resizing; librealsense default
     # options. Same order as realsense-ros (decimation off: the resize does

@@ -1,13 +1,11 @@
-#ifndef PERCEPTION_TOOLS_BLIND_DETECTOR_HPP_
-#define PERCEPTION_TOOLS_BLIND_DETECTOR_HPP_
+#ifndef PERCEPTION_PROCESS_BLIND_DETECTOR_HPP_
+#define PERCEPTION_PROCESS_BLIND_DETECTOR_HPP_
 
 #include <chrono>
 #include <cstdint>
+#include <string>
+#include "depth_config.hpp"
 #include "depth_processor.hpp"
-
-namespace YAML {
-class Node;
-}
 
 // Blind camera on the raw image (go2_depth_pub_real, depth.real.blind):
 // fraction of invalid pixels inside the training crop (the source rectangle
@@ -25,16 +23,15 @@ class BlindDetector {
  public:
   using Clock = std::chrono::steady_clock;
 
-  struct Params {
-    bool enable = false;
-    float enter_ratio = 0.4f, exit_ratio = 0.2f;  // invalid fraction, [0, 1]
-    float enter_time = 0.3f, exit_time = 1.0f;    // s
-  };
+  using Params = BlindParams;
+  // State change of one Update().
+  enum class Change { kNone, kBlind, kUsable };
 
-  // node: depth.real.blind; undefined = off. Throws on invalid values.
-  void Init(const YAML::Node& node);
+  explicit BlindDetector(const Params& params) : p_(params) {}
   const Params& params() const { return p_; }
   bool enabled() const { return p_.enable; }
+  // One line: thresholds (or "off").
+  std::string Describe() const;
 
   // Invalid fraction inside crop of a Z16 image (stride pixels per row);
   // meters = raw * meters_per_unit.
@@ -42,10 +39,12 @@ class BlindDetector {
                                const DepthProcessor::Crop& crop,
                                float meters_per_unit, float near_clip);
 
-  // New frame with invalid fraction f; returns blind(). Always false when
-  // disabled.
-  bool Update(float f, Clock::time_point now);
+  // New frame with invalid fraction f; returns the state change (never one
+  // when disabled).
+  Change Update(float f, Clock::time_point now);
   bool blind() const { return blind_; }
+  // Log line of a state change with the fraction f that caused it.
+  std::string DescribeChange(Change c, float f) const;
   // Back to not blind (camera restart).
   void Reset();
 
@@ -56,4 +55,4 @@ class BlindDetector {
   Clock::time_point since_;
 };
 
-#endif  // PERCEPTION_TOOLS_BLIND_DETECTOR_HPP_
+#endif  // PERCEPTION_PROCESS_BLIND_DETECTOR_HPP_

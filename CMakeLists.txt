@@ -23,7 +23,7 @@ find_package(unitree_sdk2 REQUIRED)
 option(BUILD_DEBUG_TOOLS "Build debug/ (go2_foxglove_bridge) if the Foxglove SDK is found" ON)
 
 add_subdirectory(inference)   # go2_deploy_cpp (controller + ONNX Runtime)
-add_subdirectory(perception)  # go2_perception, go2_depth_pub_real
+add_subdirectory(perception)  # go2_depth_pub_real (RealSense publisher)
 if(BUILD_DEBUG_TOOLS)
     add_subdirectory(debug)   # go2_foxglove_bridge
 else()

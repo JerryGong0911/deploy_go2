@@ -1,15 +1,11 @@
-#ifndef PERCEPTION_INC_DEPTH_PROCESSOR_HPP_
-#define PERCEPTION_INC_DEPTH_PROCESSOR_HPP_
+#ifndef PERCEPTION_COMMON_DEPTH_PROCESSOR_HPP_
+#define PERCEPTION_COMMON_DEPTH_PROCESSOR_HPP_
 
 #include <cstdint>
 #include <memory>
 #include <opencv2/core.hpp>
 #include <string>
 #include <vector>
-
-namespace YAML {
-class Node;
-}
 
 // Pinhole intrinsics of the source depth image, librealsense convention:
 // pixel (i, j) is centred at coordinates (i, j), principal point (ppx, ppy).
@@ -47,11 +43,11 @@ struct CameraIntrinsics {
 //
 // No image cleanup here: on the real robot the full camera image is filtered
 // by librealsense before sampling (go2_depth_pub_real, RsFilterChain).
-// depth_scale comes from depth.real (or depth.sim, unused:
-// simulation processes in unitree_mujoco), the rest from the shared depth
-// block. unitree_mujoco's depth_publisher.py implements the same pipeline in
-// Python with the same cv2 calls (sim path, configured in its config.py);
-// keep the two in sync.
+// Params come from depth_config.yaml (LoadDepthConfig): depth_scale from
+// depth.real, the rest from the shared depth block. The float overload of
+// Process is the sim path: unitree_mujoco's depth_publisher.py implements
+// the same pipeline in Python with the same cv2 calls (configured in its
+// config.py); keep the two in sync.
 class DepthProcessor {
  public:
   struct Params {
@@ -62,11 +58,11 @@ class DepthProcessor {
     int out_width = 0, out_height = 0;
   };
 
-  void Init(const Params& params);
-  // depth: the "depth" block of depth_config.yaml; real_robot selects
-  // depth.real or depth.sim.
-  void Init(const YAML::Node& depth, bool real_robot);
+  // Throws std::runtime_error on invalid params.
+  explicit DepthProcessor(const Params& params);
   const Params& params() const { return p_; }
+  // One line: scale, training FOV, clip, blur, output size.
+  std::string Describe() const;
   size_t OutputSize() const { return (size_t)p_.out_width * p_.out_height; }
   // Training camera vertical FOV (deg), from hfov and the output aspect.
   float VfovDeg() const;
@@ -116,4 +112,4 @@ class DepthProcessor {
   cv::Mat invalid_;     // step 1 tail: 255 = +inf
 };
 
-#endif  // PERCEPTION_INC_DEPTH_PROCESSOR_HPP_
+#endif  // PERCEPTION_COMMON_DEPTH_PROCESSOR_HPP_
