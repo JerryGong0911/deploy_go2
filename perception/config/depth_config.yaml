@@ -66,6 +66,27 @@ depth:
                               # disparity on, "farthest" = largest disparity =
                               # NEAREST depth (as in realsense-ros)
 
+    # Blind camera check on the raw image, before rs_filters (hole filling
+    # would hide the holes): fraction of invalid pixels (0 = no return, or
+    # closer than near_clip) inside the training crop. Blind after it stayed
+    # >= enter_ratio for enter_time: all-zero depth is published (as
+    # go2.yaml depth.zero_input), filters / processing skipped. Usable again
+    # only after it stayed <= exit_ratio for exit_time; the filter chain is
+    # rebuilt then (only temporal keeps history; hole filling / spatial are
+    # per frame). go2_deploy_cpp just feeds what arrives; in
+    # simulation (unitree_mujoco publishes) there is no blind check.
+    # A real obstacle closer than near_clip looks the same.
+    blind:
+      enable: true
+      enter_ratio: 0.4      # invalid fraction, [0, 1]; low so a partly
+                            # covered lens (~half: ~50%) counts as blind too
+                            # (hole filling would turn the gap into a fake
+                            # surface). Must stay above normal walking: check
+                            # "raw invalid mean / max" in the 5 s report
+      exit_ratio: 0.2       # < enter_ratio
+      enter_time: 0.3       # s
+      exit_time: 1.0        # s
+
     camera:
       serial: ""          # empty = first camera found
       width: 848          # depth stream. D435I at 424x240: fx = fy = 214.4,

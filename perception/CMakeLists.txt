@@ -28,7 +28,7 @@ target_link_libraries(go2_perception PUBLIC opencv_core opencv_imgproc)
 find_package(realsense2 QUIET)
 if(realsense2_FOUND)
     add_executable(go2_depth_pub_real tools/depth_pub_real.cpp
-                   tools/rs_filter_chain.cpp)
+                   tools/rs_filter_chain.cpp tools/blind_detector.cpp)
     target_link_libraries(go2_depth_pub_real PRIVATE go2_perception
                           realsense2::realsense2)
 else()

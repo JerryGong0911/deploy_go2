@@ -99,6 +99,13 @@ bool Publisher::PublishZ16(const uint16_t* raw, int width, int height,
   return Send(ok, err, stamp, t0);
 }
 
+bool Publisher::PublishZeros(double stamp) {
+  const auto t0 = std::chrono::steady_clock::now();
+  out_.assign(proc_.OutputSize(), 0.0f);
+  ++zeroed_;
+  return Send(true, "", stamp, t0);
+}
+
 bool Publisher::Send(bool ok, const std::string& err, double stamp,
                      std::chrono::steady_clock::time_point process_start) {
   const auto now = std::chrono::steady_clock::now();
@@ -127,17 +134,24 @@ bool Publisher::Send(bool ok, const std::string& err, double stamp,
       std::snprintf(filter, sizeof(filter),
                     "full-image filter mean %.2f max %.2f ms, ",
                     filter_ms_.Mean(), filter_ms_.max);
-    char buf[300];
+    char blind[96] = "";
+    if (blind_.n > 0)
+      std::snprintf(blind, sizeof(blind),
+                    ", raw invalid mean %.0f%% max %.0f%%, all-zero %zu",
+                    blind_.Mean() * 100.0, blind_.max * 100.0, zeroed_);
+    char buf[400];
     std::snprintf(buf, sizeof(buf),
                   "depth: %.1f Hz on %s, %sprocess mean %.2f max %.2f ms, "
-                  "capture -> publish mean %.1f max %.1f ms",
+                  "capture -> publish mean %.1f max %.1f ms%s",
                   frames_ / dt, topic_.c_str(), filter, process_ms_.Mean(),
-                  process_ms_.max, latency_ms_.Mean(), latency_ms_.max);
+                  process_ms_.max, latency_ms_.Mean(), latency_ms_.max, blind);
     std::cout << buf << std::endl;
     frames_ = 0;
     filter_ms_ = Stat();
     process_ms_ = Stat();
     latency_ms_ = Stat();
+    blind_ = Stat();
+    zeroed_ = 0;
     report_ = now;
   }
   return true;

@@ -59,6 +59,11 @@ class Publisher {
   // time), < 0 = none.
   bool PublishZ16(const uint16_t* raw, int width, int height, int stride,
                   float units, double stamp, double filter_ms = -1.0);
+  // Publishes all-zero depth (blind camera, see go2_depth_pub_real
+  // depth.real.blind) without processing.
+  bool PublishZeros(double stamp);
+  // Raw invalid fraction of a frame (blind check), for the 5 s report.
+  void AddBlindFraction(double f) { blind_.Add(f); }
 
   const DepthProcessor& processor() const { return proc_; }
   const std::string& topic() const { return topic_; }
@@ -89,6 +94,8 @@ class Publisher {
   Stat filter_ms_;   // caller's full-image filtering per frame (PublishZ16)
   Stat process_ms_;  // DepthProcessor time per frame
   Stat latency_ms_;  // stamp (capture) -> publish, wall clock
+  Stat blind_;       // raw invalid fraction per checked frame
+  size_t zeroed_ = 0;  // all-zero frames (PublishZeros)
   std::chrono::steady_clock::time_point report_, err_warn_;
 };
 

@@ -1,4 +1,6 @@
 // Real-robot depth publisher (go2_depth_pub_real): RealSense Z16
+// -> blind check on the raw image (depth.real.blind, see blind_detector.hpp;
+// blind: all-zero depth, nothing below runs)
 // -> librealsense filters on the full image (depth.real.rs_filters, see
 // rs_filter_chain.hpp) -> DepthProcessor (crop + cv::resize to the training
 // FOV, training preprocessing) -> DDS.
@@ -23,6 +25,7 @@
 #include <string>
 #include <utility>
 #include <vector>
+#include "blind_detector.hpp"
 #include "depth_publisher.hpp"
 #include "rs_filter_chain.hpp"
 
@@ -197,6 +200,17 @@ int main() {
     const YAML::Node rs_filters = depth["real"]["rs_filters"];
     std::cout << "Full image: " << RsFilterChain(rs_filters).Describe()
               << std::endl;
+    BlindDetector blind;
+    blind.Init(depth["real"]["blind"]);
+    if (blind.enabled()) {
+      const auto& b = blind.params();
+      std::cout << "Blind check: raw invalid fraction in the training crop >= "
+                << b.enter_ratio << " for " << b.enter_time
+                << " s -> all-zero depth, <= " << b.exit_ratio << " for "
+                << b.exit_time << " s -> usable again" << std::endl;
+    } else {
+      std::cout << "Blind check: off" << std::endl;
+    }
     depth_pub::InstallSignalHandlers();
 
     // Outer loop: (re)open the camera, so unplug / replug recovers.
@@ -215,6 +229,10 @@ int main() {
             StartCamera(&pipe, serial, width, height, fps, sensor_opts, &intr);
         publisher.SetCamera(intr);  // throws if the FOV does not fit: fatal
         RsFilterChain filters(rs_filters);  // new history per camera start
+        blind.Reset();
+        const float meters_per_unit =
+            scale * publisher.processor().params().depth_scale;
+        const float near_clip = publisher.processor().params().near_clip;
         std::cout << "Publishing processed depth on " << publisher.topic()
                   << std::endl;
 
@@ -234,6 +252,40 @@ int main() {
                       << std::endl;
           }
           const double stamp = CaptureTimeSec(raw);
+
+          // Blind check on the raw frame, before the filters can fill holes.
+          if (blind.enabled()) {
+            const float frac = BlindDetector::InvalidFraction(
+                static_cast<const uint16_t*>(raw.get_data()),
+                raw.get_stride_in_bytes() / 2, publisher.processor().crop(),
+                meters_per_unit, near_clip);
+            publisher.AddBlindFraction(frac);
+            const bool was = blind.blind();
+            if (blind.Update(frac, std::chrono::steady_clock::now()) != was) {
+              char buf[160];
+              if (blind.blind()) {
+                std::snprintf(buf, sizeof(buf),
+                              "Depth BLIND: raw invalid %.0f%% (>= %.0f%% for "
+                              "%.1f s) -> publishing all-zero depth",
+                              frac * 100.0f, blind.params().enter_ratio * 100.0f,
+                              blind.params().enter_time);
+              } else {
+                // Only the temporal filter keeps history (from before the
+                // blind period); the other filters are per frame.
+                filters = RsFilterChain(rs_filters);
+                std::snprintf(buf, sizeof(buf),
+                              "Depth usable again: raw invalid %.0f%% (<= %.0f%% "
+                              "for %.1f s) -> processed depth",
+                              frac * 100.0f, blind.params().exit_ratio * 100.0f,
+                              blind.params().exit_time);
+              }
+              std::cout << buf << std::endl;
+            }
+            if (blind.blind()) {
+              publisher.PublishZeros(stamp);
+              continue;
+            }
+          }
 
           // Full-resolution filtering first, then crop + resize.
           const auto t0 = std::chrono::steady_clock::now();
