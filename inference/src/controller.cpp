@@ -5,7 +5,7 @@
 #include <cstdio>
 #include <iostream>
 #include <unitree/common/thread/recurrent_thread.hpp>
-#include "unlities.hpp"
+#include "utilities.hpp"
 
 #define TOPIC_LOWCMD "rt/lowcmd"
 #define TOPIC_LOWSTATE "rt/lowstate"

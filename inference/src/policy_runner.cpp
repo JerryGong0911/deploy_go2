@@ -3,7 +3,7 @@
 #include <algorithm>
 #include <stdexcept>
 #include <string>
-#include "unlities.hpp"
+#include "utilities.hpp"
 
 void PolicyRunner::Init(const YAML::Node& node, DepthTarget depth_target,
                         size_t depth_size) {

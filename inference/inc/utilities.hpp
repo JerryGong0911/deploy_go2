@@ -1,5 +1,5 @@
-#ifndef __UNLITIES_HPP__
-#define __UNLITIES_HPP__
+#ifndef __UTILITIES_HPP__
+#define __UTILITIES_HPP__
 
 #include <cstdint>
 #include <vector>
