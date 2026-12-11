@@ -39,7 +39,7 @@ depth_topic: "rt/depth_image"   # go2.yaml / depth_config.yaml depth.topic / uni
 
 # Foxglove WebSocket server: Foxglove -> Open connection -> Foxglove WebSocket
 # -> ws://<host>:<port>
-host: "127.0.0.1"           # FOXGLOVE_HOST; "0.0.0.0" to connect from another
+host: "0.0.0.0"           # FOXGLOVE_HOST; "0.0.0.0" to connect from another
                             # machine (e.g. the bridge runs on the robot)
 port: 8765                  # FOXGLOVE_PORT. This bridge also serves the
                             # simulation; keep unitree_mujoco's own bridge off
