@@ -58,6 +58,6 @@ depth:
   target: "encoder"       # network taking depth as its 2nd data input: policy | encoder
   update_interval: 5      # control steps (20 ms) per depth refresh; 5 = 10 Hz
   timeout: 0.5            # s; real robot warns when the latest frame is older
-  zero_input: false        # blind test: feed all-zero depth, no subscription/wait
+  zero_input: false       # blind test: feed all-zero depth, no subscription/wait
   height: 48              # network input rows
   width: 64               # network input cols
