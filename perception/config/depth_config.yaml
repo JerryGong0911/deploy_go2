@@ -7,7 +7,7 @@
 #   real_robot: true  -> DDS domain 0 on network_interface
 #   real_robot: false -> DDS domain sim_domain_id on "lo" (desk test, e.g.
 #                        with go2_foxglove_bridge / the simulation)
-real_robot: false
+real_robot: true
 network_interface: "eth0"   # NIC connected to the robot (real_robot only)
 sim_domain_id: 1            # must match domain_id in unitree_mujoco config
 
@@ -32,7 +32,7 @@ sim_domain_id: 1            # must match domain_id in unitree_mujoco config
 # depth_scale / filters are in depth.real.
 depth:
   topic: "rt/depth_image"
-  near_clip: 0.15         # m
+  near_clip: 0.1         # m
   far_clip: 2.0           # m
   height: 48              # network input rows
   width: 64               # network input cols
@@ -69,8 +69,10 @@ depth:
 
     camera:
       serial: ""          # empty = first camera found
-      width: 848          # depth stream. D435I at 848x480: fx = fy = 428.8,
-      height: 480         # pp (428.2, 237.6), 89.4 x 58.5 deg
+      width: 848          # depth stream. D435I at 424x240: fx = fy = 214.4,
+      height: 480         # pp (214.1, 118.8), 89.4 x 58.5 deg (same FOV as
+                          # 848x480: min range ~0.1 m instead of ~0.2 m, 1/4 of
+                          # the pixels, about twice the depth error)
       fps: 30             # the training FOV is cropped from the full image
                           # (depth.hfov). Vertical binds: vfov = 2 atan(0.75
                           # tan(hfov / 2)) must fit in ~58 deg (pp is off
