@@ -17,7 +17,7 @@ cmake ..
 make -j$(nproc)
 ```
 
-The C++ binary will be at `build/go2_deploy_cpp`. Run it from `build/`: config and model paths are relative to that directory (`../inference/config/go2.yaml`, `../inference/model/`).
+Release by default (`cmake .. -DCMAKE_BUILD_TYPE=Debug` for debugging). The C++ binary will be at `build/go2_deploy_cpp`. Run it from `build/`: config and model paths are relative to that directory (`../inference/config/go2.yaml`, `../inference/model/`).
 
 With `depth.enable: true`, the depth input arrives already processed on `depth.topic`; the image is processed where it is produced:
 - Real robot: `build/go2_depth_pub_real` (built if OpenCV and librealsense2 are installed), started alongside `go2_deploy_cpp` from `build/`, configured by `perception/config/depth_config.yaml`; waits for the camera and reconnects after unplugging

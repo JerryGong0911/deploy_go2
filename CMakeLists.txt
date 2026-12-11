@@ -2,7 +2,12 @@ cmake_minimum_required(VERSION 3.17)
 project(go2_deploy_cpp)
 
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
-set(CMAKE_BUILD_TYPE Debug)
+# Release unless chosen on the command line (cmake .. -DCMAKE_BUILD_TYPE=Debug
+# for gdb): the control loop and the depth processing run on the robot.
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release CACHE STRING "Build type" FORCE)
+endif()
+message(STATUS "Build type: ${CMAKE_BUILD_TYPE}")
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # All executables in build/: they are run from there and read
