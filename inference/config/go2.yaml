@@ -53,11 +53,11 @@ safety:
 # generic 2D float grid): width x height = depth.width x depth.height, data =
 # row-major normalized depth in [0, 1], frame_id = "real" | "sim".
 depth:
-  enable: false
+  enable: true
   topic: "rt/depth_image"
   target: "encoder"       # network taking depth as its 2nd data input: policy | encoder
   update_interval: 5      # control steps (20 ms) per depth refresh; 5 = 10 Hz
   timeout: 0.5            # s; real robot warns when the latest frame is older
-  zero_input: false       # blind test: feed all-zero depth, no subscription/wait
+  zero_input: true       # blind test: feed all-zero depth, no subscription/wait
   height: 48              # network input rows
   width: 64               # network input cols
