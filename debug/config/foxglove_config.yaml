@@ -27,7 +27,7 @@
 # run on another machine, e.g. a laptop wired to the robot):
 #   real_robot: true  -> DDS domain 0 on network_interface
 #   real_robot: false -> unitree_mujoco, DDS domain sim_domain_id on "lo"
-real_robot: false
+real_robot: true
 network_interface: "eth0"   # NIC connected to the robot network (real_robot only)
 sim_domain_id: 1            # unitree_mujoco config.py DOMAIN_ID
 
