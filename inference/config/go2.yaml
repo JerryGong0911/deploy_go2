@@ -47,7 +47,7 @@ safety:
 # Image processing runs where the image is produced, and the finished network
 # input is published; go2_deploy_cpp only receives it:
 #   real robot: go2_depth_pub_real (RealSense), perception/config/depth_config.yaml
-#   simulation: unitree_mujoco (depth render), its simulate_python/config.py DEPTH_*
+#   simulation: unitree_mujoco (depth render), its simulate_python/depth/config.py DEPTH_*
 # topic / height / width must match both publishers (and the model input).
 # Transport: DDS topic of type unitree_go::msg::dds_::HeightMap_ (used as a
 # generic 2D float grid): width x height = depth.width x depth.height, data =
