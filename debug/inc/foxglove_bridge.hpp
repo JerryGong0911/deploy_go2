@@ -94,7 +94,6 @@ class Bridge {
 
   double state_hz_ = 50.0;
   std::string depth_frame_id_;
-  double depth_hfov_deg_ = 78.0;  // training camera, for the camera_info
 
   // Sinks (all channels log to the default context, i.e. to both).
   std::optional<foxglove::WebSocketServer> server_;
@@ -104,7 +103,6 @@ class Bridge {
   std::optional<foxglove::RawChannel> motors_ch_, imu_ch_, lowstate_ch_,
       lowcmd_ch_, joystick_ch_, stats_ch_;
   std::optional<foxglove::messages::RawImageChannel> depth_ch_;
-  std::optional<foxglove::messages::CameraCalibrationChannel> depth_info_ch_;
 
   Throttle state_throttle_, lowcmd_throttle_, joystick_throttle_;
   Rate lowstate_rate_, lowcmd_rate_, joystick_rate_, depth_rate_;

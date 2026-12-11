@@ -13,8 +13,6 @@
 #   /lowcmd           rt/lowcmd as received: motor_cmd[0..12) mode, q, dq, kp, kd, tau
 #   /imu              quat (wxyz), rpy (roll, pitch, yaw, rad), gyro, acc
 #   /depth/processed  32FC1 network input in [0, 1] (what rt/depth_image carries)
-#   /depth/processed/camera_info  training camera intrinsics (depth_hfov), same
-#                     stamp / frame: the 3D panel draws its view frustum
 # Robot only (the simulator has /base, /contacts, /sim_stats instead):
 #   /motors           + temp (deg C) per joint, tick (LowState tick)
 #   /lowstate         tick, foot_force (FR, FL, RR, RL), power_v, power_a
@@ -58,9 +56,5 @@ joystick: true              # /joystick
 depth_processed: true       # FOXGLOVE_DEPTH_PROCESSED: /depth/processed, every frame
 depth_frame_id: "depth_front_optical"   # image frame, as unitree_mujoco's
                             # "<camera>_optical" for its depth_front camera
-depth_hfov: 78.0            # deg, training camera horizontal FOV for
-                            # /depth/processed/camera_info: must match
-                            # perception/config/depth_config.yaml depth.hfov
-                            # (vfov follows from height / width)
 
 report_interval: 5.0        # s between rate reports on stdout, 0 = off

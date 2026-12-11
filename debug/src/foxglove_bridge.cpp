@@ -137,26 +137,6 @@ std::string StatsSchema() {
   return j.str();
 }
 
-// Training camera of the depth network input (perception/DepthProcessor):
-// pinhole, square pixels, horizontal FOV hfov; output pixel i looks along
-// (i - W / 2) / f, i.e. principal point (W / 2, H / 2), no distortion.
-foxglove::messages::CameraCalibration TrainingCamera(uint32_t width,
-                                                     uint32_t height,
-                                                     double hfov_deg) {
-  constexpr double kPi = 3.14159265358979323846;
-  const double f = 0.5 * width / std::tan(hfov_deg * kPi / 360.0);
-  const double cx = 0.5 * width, cy = 0.5 * height;
-  foxglove::messages::CameraCalibration c;
-  c.width = width;
-  c.height = height;
-  c.distortion_model = "plumb_bob";
-  c.d = {0.0, 0.0, 0.0, 0.0, 0.0};
-  c.k = {f, 0.0, cx, 0.0, f, cy, 0.0, 0.0, 1.0};
-  c.r = {1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0};
-  c.p = {f, 0.0, cx, 0.0, 0.0, f, cy, 0.0, 0.0, 0.0, 1.0, 0.0};
-  return c;
-}
-
 void XyzObject(JsonWriter* j, const char* key, const std::array<float, 3>& v) {
   j->Key(key).BeginObject();
   j->Key("x").Number(v[0]).Key("y").Number(v[1]).Key("z").Number(v[2]);
@@ -231,9 +211,6 @@ Bridge::Bridge(const YAML::Node& config) {
   joystick_throttle_.SetRate(state_hz_);
   lowcmd_throttle_.SetRate(config["lowcmd_hz"].as<double>(0.0));
   depth_frame_id_ = config["depth_frame_id"].as<std::string>("depth_front_optical");
-  depth_hfov_deg_ = config["depth_hfov"].as<double>(78.0);
-  if (!(depth_hfov_deg_ > 0.0 && depth_hfov_deg_ < 180.0))
-    throw std::runtime_error("depth_hfov must be in (0, 180) deg");
 
   // Sinks first, so the channels created below are advertised / recorded.
   const auto mcap_pattern = config["mcap_path"].as<std::string>("");
@@ -292,13 +269,6 @@ Bridge::Bridge(const YAML::Node& config) {
       throw std::runtime_error(std::string("foxglove channel /depth/processed: ") +
                                foxglove::strerror(ch.error()));
     depth_ch_.emplace(std::move(ch.value()));
-    auto info = foxglove::messages::CameraCalibrationChannel::create(
-        "/depth/processed/camera_info");
-    if (!info.has_value())
-      throw std::runtime_error(
-          std::string("foxglove channel /depth/processed/camera_info: ") +
-          foxglove::strerror(info.error()));
-    depth_info_ch_.emplace(std::move(info.value()));
   }
 
   // Subscribe only. rt/lowcmd is always read: /motors carries its targets.
@@ -330,9 +300,8 @@ Bridge::Bridge(const YAML::Node& config) {
         new unitree::robot::ChannelSubscriber<unitree_go::msg::dds_::HeightMap_>(
             topic));
     depth_sub_->InitChannel(std::bind(&Bridge::OnDepth, this, _1), 1);
-    std::cout << "  " << topic << " -> /depth/processed + camera_info (frame "
-              << depth_frame_id_ << ", hfov " << depth_hfov_deg_ << " deg)"
-              << std::endl;
+    std::cout << "  " << topic << " -> /depth/processed (frame "
+              << depth_frame_id_ << ")" << std::endl;
   }
   rate_window_start_ = Clock::now();
 }
@@ -460,7 +429,7 @@ void Bridge::OnJoystick(const void* message) {
 }
 
 // HeightMap_ as used by the depth pipeline: width x height row-major floats,
-// every frame (12 KB at 48 x 64), plus the training camera's camera_info.
+// every frame (12 KB at 48 x 64).
 void Bridge::OnDepth(const void* message) {
   depth_rate_.count.fetch_add(1, std::memory_order_relaxed);
   const auto& msg = *static_cast<const unitree_go::msg::dds_::HeightMap_*>(message);
@@ -478,12 +447,6 @@ void Bridge::OnDepth(const void* message) {
   image.data.resize(n * sizeof(float));
   std::memcpy(image.data.data(), msg.data().data(), image.data.size());
   depth_ch_->log(image);
-
-  // Same stamp / frame: the 3D panel draws the training camera frustum.
-  auto info = TrainingCamera(image.width, image.height, depth_hfov_deg_);
-  info.timestamp = image.timestamp;
-  info.frame_id = depth_frame_id_;
-  depth_info_ch_->log(info);
 }
 
 // ------------------------------------------------------------ main thread

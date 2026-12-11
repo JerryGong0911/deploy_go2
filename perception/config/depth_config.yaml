@@ -13,8 +13,7 @@ sim_domain_id: 1            # must match domain_id in unitree_mujoco config
 
 # topic / height / width must match inference/config/go2.yaml depth.*;
 # hfov / near_clip / far_clip / blur_sigma / height / width must match training
-# (learn/legged_gym cfg.sensor) and unitree_mujoco's DEPTH_*; hfov also
-# debug/config/foxglove_config.yaml depth_hfov.
+# (learn/legged_gym cfg.sensor) and unitree_mujoco's DEPTH_*.
 # Transport: DDS topic of type unitree_go::msg::dds_::HeightMap_ (used as a
 # generic 2D float grid): width x height = depth.width x depth.height, data =
 # row-major normalized depth, frame_id = "real".
