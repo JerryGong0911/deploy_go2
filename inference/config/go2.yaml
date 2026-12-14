@@ -30,6 +30,9 @@ obs_history_len: 5
 
 # Stick full scale -> velocity command [vx m/s, vy m/s, wz rad/s].
 max_cmd: [1., 1., 3.]
+# Command dead zone [vx m/s, vy m/s]: |command| below it -> 0 (no small
+# creeping commands from a stick that is not fully centered).
+cmd_dead_zone: [0.3, 0.3]
 # Heading closed loop (legged_gym commands.heading_command). Right stick x
 # always commands the yaw rate (up to max_cmd[2]). When true, releasing the
 # stick holds the heading at release: yaw rate = wrap_to_pi(target - yaw).

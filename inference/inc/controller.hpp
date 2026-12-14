@@ -93,6 +93,7 @@ class Controller {
   // Config.
   bool real_robot_ = false;
   std::vector<float> max_cmd_;  // stick full scale -> [vx, vy, wz]
+  std::array<float, 2> cmd_dead_zone_{0.0f, 0.0f};  // [vx, vy]: below -> 0
   bool heading_mode_ = false;   // heading_command: hold heading on release
   bool print_cmd_ = false;      // print the velocity command at 5 Hz
 

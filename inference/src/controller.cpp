@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <iostream>
+#include <stdexcept>
 #include <unitree/common/thread/recurrent_thread.hpp>
 #include "utilities.hpp"
 
@@ -51,6 +52,14 @@ Controller::Controller(const std::string& config_path) {
   // --- Config -------------------------------------------------------------
   real_robot_ = yaml_node["real_robot"].as<bool>();
   max_cmd_ = yaml_node["max_cmd"].as<std::vector<float>>();
+  if (const YAML::Node dz = yaml_node["cmd_dead_zone"]) {
+    const auto v = dz.as<std::vector<float>>();
+    if (v.size() != 2 || v[0] < 0.0f || v[1] < 0.0f)
+      throw std::runtime_error("cmd_dead_zone: expected [vx, vy] >= 0");
+    cmd_dead_zone_ = {v[0], v[1]};
+  }
+  std::cout << "Command dead zone: vx " << cmd_dead_zone_[0] << " m/s, vy "
+            << cmd_dead_zone_[1] << " m/s" << std::endl;
   heading_mode_ = yaml_node["heading_command"].as<bool>(false);
   print_cmd_ = yaml_node["print_cmd"].as<bool>(false);
   std::cout << "Heading command: " << (heading_mode_ ? "on" : "off")
@@ -417,6 +426,9 @@ std::array<float, 3> Controller::ComputeVelCmd() {
   std::array<float, 3> vel_cmd{gamepad_.ly * max_cmd_[0],
                                -gamepad_.lx * max_cmd_[1],
                                -gamepad_.rx * max_cmd_[2]};
+  for (int i = 0; i < 2; ++i)  // vx, vy dead zone
+    if (std::fabs(vel_cmd[i]) < cmd_dead_zone_[i])
+      vel_cmd[i] = 0.0f;
   if (heading_mode_) {
     const float yaw = GetYaw(state_.quat);
     if (!policy_active_ || std::fabs(gamepad_.rx) > gamepad_.dead_zone)
