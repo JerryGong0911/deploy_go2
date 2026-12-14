@@ -69,7 +69,8 @@ state_hz: 50                # FOXGLOVE_STATE_HZ: max rate of /motors, /imu,
                             # /lowstate, /joystick; /bridge_stats rate
 # Also record everything to an MCAP file, "" = off. strftime codes are
 # expanded, e.g. "../log/go2_%Y%m%d_%H%M%S.mcap" (relative to build/)
-mcap_path: "../log/go2_%Y%m%d_%H%M%S.mcap"               # FOXGLOVE_MCAP_PATH
+mcap_path: ""               # FOXGLOVE_MCAP_PATH
+# mcap_path: "../log/go2_%Y%m%d_%H%M%S.mcap"
 
 lowcmd: true                # /lowcmd (the q_des ... in /motors need the
                             # subscription anyway)
