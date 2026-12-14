@@ -9,7 +9,7 @@ constexpr double VelStopF = (16000.0f);
 // Fixed PD gains of the non-policy modes.
 constexpr float kStandKp = 40.0f, kStandKd = 0.6f;    // DefaultStand
 constexpr float kInterpKp = 40.0f, kInterpKd = 1.0f;  // MoveToDefault
-constexpr float kDampKd = 3.0f;                       // Damp
+constexpr float kDampKd = 0.5f;                       // Damp
 // MoveToDefault: 2 s at the 20 ms control period.
 constexpr int kInterpSteps = (int)(2.0f / 0.02f);
 }  // namespace
