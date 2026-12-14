@@ -20,8 +20,12 @@
 #   /bridge_stats     lowstate / lowcmd / joystick / depth / depth info / depth
 #                     debug rate (Hz), lowcmd_age_ms, depth_age_ms (capture
 #                     stamp -> now)
-# go2_depth_pub_real (robot only, <depth_prefix>/... -> /depth/...; see
-# perception/config/depth_config.yaml depth.real.topic_prefix / debug):
+# go2_depth_pub_real (<depth_prefix>/... -> /depth/...; see
+# perception/config/depth_config.yaml depth.real.topic_prefix / debug).
+# unitree_mujoco's depth publisher sends the same topics in simulation
+# (simulate_python/depth/config.py DEPTH_TOPIC_PREFIX / DEPTH_INFO /
+# DEPTH_DEBUG), without /depth/filtered (no librealsense filters), the camera
+# metadata (exposure_us ...) and blind / filtered_invalid / filter_ms / wait_ms:
 #   /depth/raw/info        before processing, per frame: frame, dropped,
 #                          interval_ms, receive_ms, skipped, exposure_us, gain,
 #                          laser_power, emitter
@@ -65,7 +69,7 @@ state_hz: 50                # FOXGLOVE_STATE_HZ: max rate of /motors, /imu,
                             # /lowstate, /joystick; /bridge_stats rate
 # Also record everything to an MCAP file, "" = off. strftime codes are
 # expanded, e.g. "../log/go2_%Y%m%d_%H%M%S.mcap" (relative to build/)
-mcap_path: ""               # FOXGLOVE_MCAP_PATH
+mcap_path: "../log/go2_%Y%m%d_%H%M%S.mcap"               # FOXGLOVE_MCAP_PATH
 
 lowcmd: true                # /lowcmd (the q_des ... in /motors need the
                             # subscription anyway)
@@ -75,12 +79,14 @@ joystick: true              # /joystick
 depth_processed: true       # FOXGLOVE_DEPTH_PROCESSED: /depth/processed, every frame
 depth_frame_id: "depth_front_optical"   # image frame, as unitree_mujoco's
                             # "<camera>_optical" for its depth_front camera
-# go2_depth_pub_real pipeline topics (no data in simulation)
+# go2_depth_pub_real pipeline topics (in simulation from unitree_mujoco's
+# depth publisher, DEPTH_TOPIC_PREFIX)
 depth_prefix: "rt/depth"    # depth_config.yaml depth.real.topic_prefix
 depth_info: true            # /depth/raw/info, /depth/processed/info
 depth_debug: true           # /depth/raw, /depth/filtered, /depth/unfiltered,
                             # /depth/*/camera_info;
                             # subscribing wakes go2_depth_pub_real's debug
-                            # node (asleep while no bridge runs)
+                            # node / unitree_mujoco's debug images (asleep
+                            # while no bridge runs)
 
 report_interval: 5.0        # s between rate reports on stdout, 0 = off

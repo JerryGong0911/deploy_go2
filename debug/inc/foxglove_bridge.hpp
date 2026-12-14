@@ -32,9 +32,10 @@ class Node;
 // Mirrors unitree_mujoco's Foxglove bridge (simulate_python/visualize_debug):
 // /motors, /lowcmd, /imu and /depth/processed have the same names and layout,
 // so one Foxglove layout works in simulation and on the robot. The depth
-// pipeline topics of go2_depth_pub_real (real robot only: before / after
-// processing info, debug images) are forwarded too; subscribing the debug
-// images is what wakes its debug node.
+// pipeline topics of go2_depth_pub_real (before / after processing info,
+// debug images; unitree_mujoco's depth publisher sends the same ones in
+// simulation, minus filtered) are forwarded too; subscribing the debug images
+// is what wakes its debug node.
 namespace foxglove_bridge {
 
 // Relative to build/, where the binaries are run from.
