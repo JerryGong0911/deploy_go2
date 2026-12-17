@@ -67,7 +67,8 @@ void PolicyRunner::CheckModelInputs(size_t depth_size) const {
     if (m.InputSize(1) != depth_size)
       throw std::runtime_error("depth input size " +
                                std::to_string(m.InputSize(1)) +
-                               " != depth.height * depth.width (" +
+                               " != depth.stack_frames * depth.height * "
+                               "depth.width (" +
                                std::to_string(depth_size) + ")");
   }
 }

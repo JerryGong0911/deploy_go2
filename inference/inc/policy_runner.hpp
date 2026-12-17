@@ -29,7 +29,8 @@ enum class DepthTarget { kNone, kEncoder, kPolicy };
 class PolicyRunner {
  public:
   // Loads the models (policy_path, encoder_path) and checks their inputs
-  // against the config; depth_size = depth.height * depth.width.
+  // against the config; depth_size = depth.stack_frames * depth.height *
+  // depth.width.
   void Init(const YAML::Node& node, DepthTarget depth_target,
             size_t depth_size);
 

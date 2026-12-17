@@ -64,3 +64,10 @@ depth:
   zero_input: false       # blind test: feed all-zero depth, no subscription/wait
   height: 48              # network input rows
   width: 64               # network input cols
+  # Frames stacked as input channels: model depth input [1, stack_frames,
+  # height, width], oldest to newest (training env.depth_steps). Each refresh
+  # pushes the latest frame (repeated if none arrived); stacked frames are
+  # frame_stride refreshes apart, i.e. frame_stride * update_interval * 20 ms
+  # (training sensor.frame_spacing). Zeros until enough refreshes.
+  stack_frames: 1
+  frame_stride: 1

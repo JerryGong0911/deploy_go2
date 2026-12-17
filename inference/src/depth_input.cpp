@@ -2,6 +2,7 @@
 #include <unistd.h>
 #include <yaml-cpp/yaml.h>
 #include <iostream>
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 
@@ -38,13 +39,24 @@ void DepthInput::Init(const YAML::Node& node, bool real_robot) {
   height_ = node["height"].as<int>();
   if (width_ <= 0 || height_ <= 0)
     throw std::runtime_error("depth.width / depth.height must be > 0");
-  input_.assign((size_t)width_ * height_, 0.0f);
+  stack_frames_ = node["stack_frames"].as<int>(1);
+  frame_stride_ = node["frame_stride"].as<int>(1);
+  if (stack_frames_ < 1 || frame_stride_ < 1)
+    throw std::runtime_error(
+        "depth.stack_frames / depth.frame_stride must be >= 1");
+  const size_t frame_size = (size_t)width_ * height_;
+  ring_.assign((size_t)(stack_frames_ - 1) * frame_stride_ + 1,
+               std::vector<float>(frame_size, 0.0f));
+  input_.assign(stack_frames_ * frame_size, 0.0f);
 
   std::cout << "Depth input: topic " << topic_ << " (" << height_ << "x"
             << width_ << ", from "
             << (real_robot_ ? "go2_depth_pub_real" : "unitree_mujoco")
             << ") -> " << target << ", every " << update_interval_
-            << " step(s)" << std::endl;
+            << " step(s), " << stack_frames_ << " stacked frame(s)";
+  if (stack_frames_ > 1)
+    std::cout << " " << frame_stride_ << " refresh(es) apart";
+  std::cout << std::endl;
 }
 
 void DepthInput::Subscribe() {
@@ -86,7 +98,15 @@ void DepthInput::Update() {
   const bool refresh = step_ == 0;
   step_ = (step_ + 1) % update_interval_;
   if (refresh && frame) {
-    input_ = frame->data;
+    // The newest frame goes to the back; a refresh without a new frame
+    // repeats the last one, so the stack spacing stays in time.
+    std::rotate(ring_.begin(), ring_.begin() + 1, ring_.end());
+    ring_.back() = frame->data;
+    const size_t frame_size = ring_.back().size();
+    for (int k = 0; k < stack_frames_; ++k)
+      std::copy(ring_[(size_t)k * frame_stride_].begin(),
+                ring_[(size_t)k * frame_stride_].end(),
+                input_.begin() + k * frame_size);
     // Same machine as the publisher, so the wall clocks agree. Skip stamps
     // that are missing or not wall time (e.g. a simulation clock).
     const double age_ms =

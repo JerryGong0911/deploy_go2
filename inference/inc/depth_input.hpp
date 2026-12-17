@@ -32,13 +32,15 @@ class DepthInput {
   // Real robot: block until the first frame. Simulation: the input stays
   // zero until one arrives.
   void WaitFirstFrame();
-  // Control thread: refresh the held input every update_interval steps.
+  // Control thread: every update_interval steps push the latest frame into
+  // the stack and rebuild Input().
   void Update();
 
   bool Enabled() const { return enable_; }
   bool ToEncoder() const { return to_encoder_; }  // false: policy's input
-  // Network input, height * width floats in [0, 1]; zeros until the first
-  // frame (and always with zero_input). Empty when disabled.
+  // Network input [stack_frames, height, width] row-major (frames as
+  // channels, oldest to newest), floats in [0, 1]; zeros until frames
+  // arrive (and always with zero_input). Empty when disabled.
   const std::vector<float>& Input() const { return input_; }
 
   // Control thread: capture -> refresh age of the frames taken into Input()
@@ -66,6 +68,8 @@ class DepthInput {
   std::string topic_;
   int width_ = 0, height_ = 0;  // expected network input size
   int update_interval_ = 1;     // control steps per refresh
+  int stack_frames_ = 1;        // frames stacked as input channels
+  int frame_stride_ = 1;        // refreshes between stacked frames
   float timeout_ = 0.5f;        // s without a new frame before warning
 
   DataBuffer<Frame> frame_;  // latest frame from the DDS thread
@@ -75,6 +79,9 @@ class DepthInput {
   std::string source_;  // frame_id of the last frame ("sim" / "real")
 
   // Control thread only.
+  // Last (stack_frames - 1) * frame_stride + 1 refreshes, oldest first;
+  // input_ takes every frame_stride-th of them, ending with the newest.
+  std::vector<std::vector<float>> ring_;
   std::vector<float> input_;  // held between refreshes
   int step_ = 0;
   RunningStat age_ms_;

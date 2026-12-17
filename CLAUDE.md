@@ -35,7 +35,7 @@ Edit `inference/config/go2.yaml` (`go2_deploy_cpp`) to modify:
 - PID gains (`kps`, `kds`)
 - Default joint angles (`default_angles`)
 - Observation/action scaling factors
-- `depth`: depth input (enable, topic, which network takes it, update interval, timeout, zero input, size). Real robot waits for the first frame; simulation feeds zeros until one arrives. A blind camera is handled by `go2_depth_pub_real` (`depth.real.blind`), not here
+- `depth`: depth input (enable, topic, which network takes it, update interval, timeout, zero input, size, `stack_frames` / `frame_stride`: frames stacked as input channels, oldest to newest, `frame_stride` refreshes apart). Real robot waits for the first frame; simulation feeds zeros until one arrives. A blind camera is handled by `go2_depth_pub_real` (`depth.real.blind`), not here
 - `safety`: watchdog timeouts (`state_timeout`: LowState age, `cmd_timeout`: control-loop command age) that switch to damping latched like R2 (recover with L2, then L1+A), and `exit_damp_time` of damping on Ctrl+C / SIGTERM
 - `obs_history_len`: observation frames stacked as encoder input (5 for the MLP encoder, typically 1 for a GRU encoder); checked against the encoder input size at startup
 
@@ -48,7 +48,7 @@ Edit `debug/config/foxglove_config.yaml` for `go2_foxglove_bridge` (keys mirror 
 ### Inference (`inference/{src,inc}`) -> `go2_deploy_cpp`
 - `Controller` (`controller.cpp`): orchestration only -- DDS lowcmd / lowstate / joystick, threads (low_cmd_write 500 Hz: resend + command watchdog; low_ctrl 50 Hz: gamepad state machine, LowState watchdog, velocity command with vx / vy dead zone (`cmd_dead_zone`), heading hold / lateral lock, `PolicyRunner` every step in shadow mode, command of the active mode; status 5 Hz: every 5 s loop period / step time and depth capture -> network age (from the message stamp), plus the velocity command line with `print_cmd`); threads are stopped and joined in the destructor
 - `PolicyRunner` (`policy_runner.cpp`): the networks in action space -- observation, history (`obs_buf.cpp`), encoder, policy, last-action feedback; checks model inputs against the config at startup
-- `DepthInput` (`depth_input.cpp`): subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; shares no code with `perception/`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`; holds the input refreshed every `depth.update_interval` steps
+- `DepthInput` (`depth_input.cpp`): subscribes to `depth.topic` and only checks the size of the already processed depth (no image processing in this process; shares no code with `perception/`); warns if the message `frame_id` (`sim` / `real`) does not match `real_robot`; every `depth.update_interval` steps pushes the latest frame into a ring and rebuilds the input `[stack_frames, H, W]` (frames as channels, oldest to newest, `frame_stride` refreshes apart, zeros before the first frames; training `env.depth_steps` / `sensor.frame_spacing`)
 - `LegCmd` (`leg_cmd.cpp`): joint space -- leg joint <-> motor slot mapping, action <-> joint target, and the stand / damp / move-to-default (2 s interpolation) commands
 - `MotionService` (`motion_service.cpp`): real robot only, releases the built-in sport / motion-switcher controller at startup
 - Uses Unitree SDK2 with C++ bindings
