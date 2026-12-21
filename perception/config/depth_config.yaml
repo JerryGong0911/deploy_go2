@@ -89,9 +89,9 @@ depth:
     #   [depth -> disparity] -> spatial -> temporal -> hole filling
     #   -> [disparity -> depth]
     rs_filters:
-      disparity: false      # run the filters below in the disparity domain
+      disparity: true      # run the filters below in the disparity domain
                             # (realsense-ros disparity_filter + disparity_to_depth)
-      spatial: false         # edge-preserving smoothing, small holes too
+      spatial: true         # edge-preserving smoothing, small holes too
       temporal: false        # per-pixel EMA + fill from recent frames (adds lag)
       hole_filling: farthest  # none | farthest | nearest | left: invalid
                               # pixels take the largest / smallest raw value of
@@ -124,8 +124,8 @@ depth:
 
     camera:
       serial: ""          # empty = first camera found
-      width: 848          # depth stream. D435I at 424x240: fx = fy = 214.4,
-      height: 480         # pp (214.1, 118.8), 89.4 x 58.5 deg (same FOV as
+      width: 480          # depth stream. D435I at 424x240: fx = fy = 214.4,
+      height: 270         # pp (214.1, 118.8), 89.4 x 58.5 deg (same FOV as
                           # 848x480: min range ~0.1 m instead of ~0.2 m, 1/4 of
                           # the pixels, about twice the depth error)
       fps: 60             # the training FOV is cropped from the full image
